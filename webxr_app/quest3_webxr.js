@@ -111,17 +111,17 @@ class Quest3WebXRROS2 {
         
         this.log('WebXR API is available');
         
-        // Check for immersive-vr support
-        navigator.xr.isSessionSupported('immersive-vr').then((supported) => {
+        // Check for immersive-ar support
+        navigator.xr.isSessionSupported('immersive-ar').then((supported) => {
             if (supported) {
                 statusEl.className = 'status success';
                 statusText.textContent = 'WebXR supported';
                 document.getElementById('enter-vr-btn').disabled = false;
-                this.log('SUCCESS: WebXR immersive-vr supported');
+                this.log('SUCCESS: WebXR immersive-ar supported');
             } else {
                 statusEl.className = 'status error';
                 statusText.textContent = 'WebXR not supported';
-                this.log('ERROR: WebXR immersive-vr not supported');
+                this.log('ERROR: WebXR immersive-ar not supported');
             }
         }).catch((error) => {
             statusEl.className = 'status error';
@@ -171,9 +171,9 @@ class Quest3WebXRROS2 {
             }
             
             // Request XR session with Quest 3 specific features
-            this.xrSession = await navigator.xr.requestSession('immersive-vr', {
+            this.xrSession = await navigator.xr.requestSession('immersive-ar', {
                 requiredFeatures: ['local-floor'],
-                optionalFeatures: ['hand-tracking', 'bounded-floor']
+                optionalFeatures: ['hand-tracking']
             });
             
             this.log('SUCCESS: XR session created');
