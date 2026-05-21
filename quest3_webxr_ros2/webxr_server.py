@@ -16,6 +16,8 @@ from datetime import datetime
 from pathlib import Path
 from ament_index_python.packages import get_package_share_directory
 from scipy.spatial.transform import Rotation as R
+import cv2  # Import OpenCV for computer vision tasks
+from cv_bridge import CvBridge  # Import CvBridge to convert between ROS and OpenCV images
 
 # WebSocket imports
 import websockets
@@ -24,8 +26,9 @@ from websockets.server import serve
 # ROS2 imports
 import rclpy
 from rclpy.node import Node
+from rclpy.executors import SingleThreadedExecutor
 from geometry_msgs.msg import TransformStamped
-from sensor_msgs.msg import Joy
+from sensor_msgs.msg import Joy, Image
 from std_msgs.msg import Header
 from tf2_ros import TransformBroadcaster
 import tf2_geometry_msgs
@@ -77,11 +80,48 @@ class Quest3WebXRServer(Node):
             'left': {'position': None, 'rotation': None, 'buttons': {}, 'timestamp': None},
             'right': {'position': None, 'rotation': None, 'buttons': {}, 'timestamp': None}
         }
+
+        # ROS2 camera subscriber
+        self.image_subscription = self.create_subscription(
+            Image, # Changed from CompressedImage to Image to match your camera node
+            'webcam_image',
+            self.image_callback,
+            10
+        )
+        logger.info("Subscribed to camera topic: webcam_image")
+
+        self.bridge = CvBridge()  # Initialize the CvBridge to convert between ROS and OpenCV images
         
         # ROS2 publishers
         self.setup_ros2_publishers()
         
         logger.info("Quest 3 WebXR Server initialized")
+
+        
+    async def image_callback(self, msg):
+        logger.info(f'I heard: {msg.height}, {msg.width}')
+
+        try:
+            frame = self.bridge.imgmsg_to_cv2(msg, desired_encoding="bgr8")
+            
+            # Optional: Resize if the window is too big for your screen
+            # frame = cv2.resize(frame, (640, 480))
+
+            cv2.imshow('Webcam', frame)
+            
+            # CRITICAL: Process GUI events and wait 1ms
+            # This allows the window to update and accept input
+            key = cv2.waitKey(1) & 0xFF
+            
+            if key == ord('q'):
+                self.get_logger().info("Quit requested")
+                # Note: You cannot easily stop rclpy from inside a callback 
+                # without using a separate thread or flag. 
+                # For now, just close the window.
+                cv2.destroyAllWindows()
+                
+        except Exception as e:
+            self.get_logger().error(f"Bridge failed: {e}")
     
     def setup_ros2_publishers(self):
         """Setup ROS2 publishers for Quest 3 data"""
@@ -492,6 +532,17 @@ class Quest3WebXRServer(Node):
             ws_server.close()
             await ws_server.wait_closed()
 
+def ros_spin_thread(node):
+    """Thread function to spin ROS2 executor"""
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
+    try:
+        # This runs in a separate thread, allowing callbacks to fire
+        executor.spin()
+    finally:
+        executor.shutdown()
+        node.destroy_node()
+
 async def async_main():
     """Async main function"""
     # Initialize ROS2
@@ -500,12 +551,28 @@ async def async_main():
     # Create and run server
     server = Quest3WebXRServer()
     
+    # Start the ROS2 spinner in a SEPARATE THREAD
+    # This ensures callbacks fire while the main thread runs asyncio
+    ros_thread = threading.Thread(target=ros_spin_thread, args=(server,), daemon=True)
+    ros_thread.start()
+    
+    logger.info("ROS2 spinner started in background thread.")
+    
     try:
+        # Now run the async WebSocket server in the main thread
         await server.run()
+    except KeyboardInterrupt:
+        logger.info("Shutdown requested")
     finally:
         # Cleanup
-        server.destroy_node()
+        # Wait for the ROS thread to finish spinning down
+        if ros_thread.is_alive():
+            # Give it a moment to clean up
+            ros_thread.join(timeout=2.0)
+        
+        # Ensure ROS is shut down cleanly
         rclpy.shutdown()
+        logger.info("ROS2 shutdown complete.")
 
 def main():
     """Main function for ROS2 entry point"""
