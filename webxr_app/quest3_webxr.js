@@ -364,7 +364,7 @@ class Quest3WebXRROS2 {
                     if (this.latestBitmap) {
                         const gl = this.gl;
 
-                        gl.bindTexture(gl.TEXTURE_2D, this.videoTexture);
+                        gl.bindTextu1re(gl.TEXTURE_2D, this.videoTexture);
 
                         gl.texImage2D(
                             gl.TEXTURE_2D,
