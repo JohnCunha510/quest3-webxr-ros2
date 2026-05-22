@@ -16,6 +16,7 @@ import ssl
 from pathlib import Path
 import asyncio
 import threading
+from queue import Queue
 import json
 import logging
 import base64
@@ -23,6 +24,8 @@ import time
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
+
+ros_to_ws = Queue()
 
 class CameraStreamerNode(Node):
     def __init__(self):
@@ -61,7 +64,12 @@ class CameraStreamerNode(Node):
             # Convert ROS Image to OpenCV
             cv_image = self.bridge.imgmsg_to_cv2(msg, desired_encoding="bgr8")
             cv2.imshow('Webcam', cv_image)  # Display the frame in an OpenCV window
+            key = cv2.waitKey(1) & 0xFF
             
+            if key == ord('q'):
+                self.get_logger().info("Quit requested")
+                cv2.destroyAllWindows()
+
             # Compress to JPEG
             encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), self.quality]
             _, encoded_img = cv2.imencode('.jpg', cv_image, encode_param)
@@ -77,11 +85,7 @@ class CameraStreamerNode(Node):
             }
             payload_json = json.dumps(payload)
 
-            """ # Broadcast to all clients
-            if self._clients and self.loop:
-                # Schedule the broadcast on the stored loop
-                # This is the CORRECTED line (using self.loop, not self.loop_ref)
-                asyncio.run_coroutine_threadsafe(self._broadcast(payload_json), self.loop) """
+            ros_to_ws.put(payload_json)
                 
         except Exception as e:
             self.get_logger().error(f"Error processing image: {e}")
@@ -164,7 +168,24 @@ async def async_run_socket():
         
         return ws_server
 
+    async def broadcast():
+        while True:
+            payload = await asyncio.to_thread(ros_to_ws.get)
+
+            disconnected = set()
+
+            for client in _clients:
+                try:
+                    await client.send(payload)
+                except websockets.exceptions.ConnectionClosed:
+                    disconnected.add(client)
+
+            _clients.difference_update(disconnected)
+
+            
     ws_server = await start_websocket_servers()
+
+    broadcast_task = asyncio.create_task(broadcast())
 
     try:
         # Keep server running
@@ -175,17 +196,6 @@ async def async_run_socket():
         ws_server.close()
         await ws_server.wait_closed()
 
-""" async def _broadcast(self, payload):
-    dead_clients = []
-    async with self.lock:
-        for client in self._clients:
-            try:
-                await client.send(payload)
-            except Exception:
-                dead_clients.append(client)
-        
-        for dead in dead_clients:
-            self._clients.discard(dead) """
 
 def start_thread():
     # Run the server
