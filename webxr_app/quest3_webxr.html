@@ -114,12 +114,17 @@
         <div class="log" id="log-output">
             <div>Log output will appear here...</div>
         </div>
+
+        <img id="camera-feed" style="display:none;">
     </div>
     
     <div class="ui-overlay">
         <h3>🎮 Quest 3 Status</h3>
-        <div id="connection-status" class="status">
-            <strong>WebSocket:</strong> <span id="ws-status">Disconnected</span>
+        <div id="connection-status-control" class="status">
+            <strong>Control WebSocket:</strong> <span id="ws-ctl-status">Disconnected</span>
+        </div>
+        <div id="connection-status-video" class="status">
+            <strong>Video WebSocket:</strong> <span id="ws-str-status">Disconnected</span>
         </div>
         <div class="controller-info">
             <strong>Headset:</strong> <span id="headset-status">Not detected</span>

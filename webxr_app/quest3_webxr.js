@@ -39,8 +39,9 @@ class Quest3WebXRROS2 {
         // Check WebXR support
         this.checkWebXRSupport();
         
-        // Set up WebSocket connection
-        this.setupWebSocket();
+        // Set up WebSocket connections
+        this.setupControlSocket();
+        this.setupVideoSocket();
         
         // Set up event listeners
         document.getElementById('enter-vr-btn').addEventListener('click', () => this.enterVR());
@@ -130,38 +131,85 @@ class Quest3WebXRROS2 {
         });
     }
     
-    setupWebSocket() {
-        this.log('Setting up WebSocket connection...');
+    setupControlSocket() {
+        this.log('Setting up Control WebSocket connection...');
         
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const port = window.location.protocol === 'https:' ? '8444' : '8080';
         const wsUrl = `${protocol}//${window.location.hostname}:${port}`;
         
-        this.websocket = new WebSocket(wsUrl);
+        this.controlSocket = new WebSocket(wsUrl);
         
-        this.websocket.onopen = () => {
-            this.log('SUCCESS: WebSocket connected');
-            document.getElementById('ws-status').textContent = 'Connected';
-            document.getElementById('connection-status').className = 'status success';
+        this.controlSocket.onopen = () => {
+            this.log('SUCCESS: Control WebSocket connected');
+            document.getElementById('ws-ctl-status').textContent = 'Connected';
+            document.getElementById('connection-status-control').className = 'status success';
         };
         
-        this.websocket.onclose = () => {
-            this.log('WebSocket disconnected');
-            document.getElementById('ws-status').textContent = 'Disconnected';
-            document.getElementById('connection-status').className = 'status error';
+        this.controlSocket.onclose = () => {
+            this.log('Control WebSocket disconnected');
+            document.getElementById('ws-ctl-status').textContent = 'Disconnected';
+            document.getElementById('connection-status-control').className = 'status error';
         };
         
-        this.websocket.onerror = (error) => {
-            this.log('ERROR: WebSocket error: ' + error);
-            document.getElementById('ws-status').textContent = 'Error';
-            document.getElementById('connection-status').className = 'status error';
+        this.controlSocket.onerror = (error) => {
+            this.log('ERROR: Control WebSocket error: ' + error);
+            document.getElementById('ws-ctl-status').textContent = 'Error';
+            document.getElementById('connection-status-control').className = 'status error';
         };
         
-        this.websocket.onmessage = (event) => {
+        this.controlSocket.onmessage = (event) => {
             this.log('Received: ' + event.data);
         };
     }
     
+    setupVideoSocket() {
+        this.log('Setting up Video WebSocket connection...');
+        
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const port = '8081';
+        const wsUrl = `${protocol}//${window.location.hostname}:${port}`;
+        
+        this.videoSocket = new WebSocket(wsUrl);
+        
+        this.videoSocket.onopen = () => {
+            this.log('SUCCESS: Video WebSocket connected');
+            document.getElementById('ws-str-status').textContent = 'Connected';
+            document.getElementById('connection-status-video').className = 'status success';
+        };
+        
+        this.videoSocket.onclose = () => {
+            this.log('Video WebSocket disconnected');
+            document.getElementById('ws-str-status').textContent = 'Disconnected';
+            document.getElementById('connection-status-video').className = 'status error';
+        };
+        
+        this.videoSocket.onerror = (error) => {
+            this.log('ERROR: Video WebSocket error: ' + error);
+            document.getElementById('ws-str-status').textContent = 'Error';
+            document.getElementById('connection-status-video').className = 'status error';
+        };
+        
+        this.videoSocket.onmessage = (event) => {
+            try {
+                const data = JSON.parse(event.data);
+                if (data.type === 'video_frame') {
+                    // Update the image element
+                    const img = document.getElementById('camera-feed');
+                    if (img) {
+                        img.src = 'data:image/jpeg;base64,' + data.data;
+                    } else {
+                        // Fallback: Create an image if it doesn't exist
+                        // Or log error
+                        this.log('Video frame received but no <img id="camera-feed"> found');
+                    }
+                }
+            } catch (e) {
+                this.log('Error parsing video frame: ' + e.message);
+            }
+        };
+    }
+
     async enterVR() {
         try {
             this.log('Attempting to enter VR...');
@@ -408,7 +456,7 @@ class Quest3WebXRROS2 {
     }
     
     sendQuest3Data() {
-        if (this.websocket && this.websocket.readyState === WebSocket.OPEN) {
+        if (this.controlSocket && this.controlSocket.readyState === WebSocket.OPEN) {
             const data = {
                 type: 'quest3_data',
                 timestamp: Date.now(),
@@ -436,7 +484,7 @@ class Quest3WebXRROS2 {
             //     }
             // }
             
-            this.websocket.send(JSON.stringify(data));
+            this.controlSocket.send(JSON.stringify(data));
         }
     }
     
