@@ -74,18 +74,8 @@ class CameraStreamerNode(Node):
             encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), self.quality]
             _, encoded_img = cv2.imencode('.jpg', cv_image, encode_param)
             jpeg_bytes = encoded_img.tobytes()
-            
-            # Prepare Payload
-            payload = {
-                'type': 'video_frame',
-                'timestamp': current_time,
-                'data': base64.b64encode(jpeg_bytes).decode('ascii'),
-                'width': cv_image.shape[1],
-                'height': cv_image.shape[0]
-            }
-            payload_json = json.dumps(payload)
 
-            ros_to_ws.put(payload_json)
+            ros_to_ws.put(jpeg_bytes)
                 
         except Exception as e:
             self.get_logger().error(f"Error processing image: {e}")

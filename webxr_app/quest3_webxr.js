@@ -35,6 +35,7 @@ class Quest3WebXRROS2 {
         // Get canvas and setup WebGL context
         this.canvas = document.getElementById('xr-canvas');
         this.setupWebGL();
+        this.initVideoPlane();
         
         // Check WebXR support
         this.checkWebXRSupport();
@@ -95,6 +96,87 @@ class Quest3WebXRROS2 {
             document.getElementById('webgl-status').className = 'status error';
             document.getElementById('webgl-status-text').textContent = 'Failed';
         }
+    }
+
+    initVideoPlane() {
+        const gl = this.gl;
+
+        // ----------------------------
+        // 1. Create texture
+        // ----------------------------
+        this.videoTexture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, this.videoTexture);
+
+        gl.texImage2D(
+            gl.TEXTURE_2D,
+            0,
+            gl.RGBA,
+            1,
+            1,
+            0,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            new Uint8Array([0, 0, 0, 255])
+        );
+
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+        // ----------------------------
+        // 2. Shaders
+        // ----------------------------
+        const vsSource = `
+            attribute vec2 aPosition;
+            attribute vec2 aTexCoord;
+            varying vec2 vTexCoord;
+
+            void main() {
+                gl_Position = vec4(aPosition, 0.0, 1.0);
+                vTexCoord = aTexCoord;
+            }
+        `;
+
+        const fsSource = `
+            precision mediump float;
+            varying vec2 vTexCoord;
+            uniform sampler2D uTexture;
+
+            void main() {
+                gl_FragColor = texture2D(uTexture, vTexCoord);
+            }
+        `;
+
+        const compileShader = (type, source) => {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            return shader;
+        };
+
+        const vs = compileShader(gl.VERTEX_SHADER, vsSource);
+        const fs = compileShader(gl.FRAGMENT_SHADER, fsSource);
+
+        this.program = gl.createProgram();
+        gl.attachShader(this.program, vs);
+        gl.attachShader(this.program, fs);
+        gl.linkProgram(this.program);
+
+        // ----------------------------
+        // 3. Quad geometry (2 triangles)
+        // ----------------------------
+        const vertices = new Float32Array([
+            -0.8,  0.5,   0.0, 0.0,
+            -0.8, -0.5,   0.0, 1.0,
+            0.8, -0.5,   1.0, 1.0,
+
+            -0.8,  0.5,   0.0, 0.0,
+            0.8, -0.5,   1.0, 1.0,
+            0.8,  0.5,   1.0, 0.0
+        ]);
+
+        this.videoBuffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.videoBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
     }
     
     checkWebXRSupport() {
@@ -190,22 +272,20 @@ class Quest3WebXRROS2 {
             document.getElementById('connection-status-video').className = 'status error';
         };
         
-        this.videoSocket.onmessage = (event) => {
-            try {
-                const data = JSON.parse(event.data);
-                if (data.type === 'video_frame') {
-                    // Update the image element
-                    const img = document.getElementById('camera-feed');
-                    if (img) {
-                        img.src = 'data:image/jpeg;base64,' + data.data;
-                    } else {
-                        // Fallback: Create an image if it doesn't exist
-                        // Or log error
-                        this.log('Video frame received but no <img id="camera-feed"> found');
-                    }
-                }
-            } catch (e) {
-                this.log('Error parsing video frame: ' + e.message);
+        this.videoSocket.binaryType = "arraybuffer";
+
+        this.videoSocket.onmessage = async (event) => {
+            const blob = new Blob([event.data], { type: "image/jpeg" });
+            
+            this.latestBitmap = await createImageBitmap(blob);
+
+            // DOM preview (optional)
+            const objectUrl = URL.createObjectURL(blob);
+            const img = document.getElementById('camera-feed');
+
+            if (img) {
+                img.src = objectUrl;
+                img.onload = () => URL.revokeObjectURL(objectUrl);
             }
         };
     }
@@ -275,23 +355,52 @@ class Quest3WebXRROS2 {
                 const pose = frame.getViewerPose(this.xrReferenceSpace);
                 
                 if (pose) {
-                    // Bind the framebuffer
                     gl.bindFramebuffer(gl.FRAMEBUFFER, session.renderState.baseLayer.framebuffer);
-                    
-                    // Clear the screen
+                    gl.clearColor(0, 0, 0, 0);
                     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-                    
-                    // Render for each view
+
+                    gl.useProgram(this.program);
+
+                    if (this.latestBitmap) {
+                        const gl = this.gl;
+
+                        gl.bindTexture(gl.TEXTURE_2D, this.videoTexture);
+
+                        gl.texImage2D(
+                            gl.TEXTURE_2D,
+                            0,
+                            gl.RGBA,
+                            gl.RGBA,
+                            gl.UNSIGNED_BYTE,
+                            this.latestBitmap
+                        );
+
+                        this.latestBitmap = null; // consume frame
+                    }
+
                     for (const view of pose.views) {
                         const viewport = session.renderState.baseLayer.getViewport(view);
                         gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
-                        
-                        // Transparent background for passthrough
-                        gl.clearColor(0.0, 0.0, 0.0, 0.0);
-                        gl.clear(gl.COLOR_BUFFER_BIT);
+
+                        // Bind video texture
+                        gl.bindTexture(gl.TEXTURE_2D, this.videoTexture);
+
+                        // Bind geometry
+                        gl.bindBuffer(gl.ARRAY_BUFFER, this.videoBuffer);
+
+                        const aPos = gl.getAttribLocation(this.program, "aPosition");
+                        const aUV = gl.getAttribLocation(this.program, "aTexCoord");
+
+                        gl.enableVertexAttribArray(aPos);
+                        gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 16, 0);
+
+                        gl.enableVertexAttribArray(aUV);
+                        gl.vertexAttribPointer(aUV, 2, gl.FLOAT, false, 16, 8);
+
+                        // Draw quad
+                        gl.drawArrays(gl.TRIANGLES, 0, 6);
                     }
-                    
-                    // Update controller and headset data
+
                     this.updateQuest3Data(frame);
                 }
                 
