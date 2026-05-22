@@ -11,6 +11,7 @@ from cv_bridge import CvBridge
 from ament_index_python.packages import get_package_share_directory
 import cv2
 import websockets
+from websockets.server import serve
 import ssl
 from pathlib import Path
 import asyncio
@@ -29,17 +30,13 @@ class CameraStreamerNode(Node):
         
         # Configuration
         self.topic_name = self.declare_parameter('camera_topic', '/webcam_image').value
-        self.ws_port = self.declare_parameter('ws_port', 8081).value
-        #self.wss_port = self.declare_parameter('wss_port', 8445).value
         self.quality = self.declare_parameter('jpeg_quality', 85).value
         self.max_fps = self.declare_parameter('stream_fps', 15).value
         
         # State
-        self._clients = set()
         self.bridge = CvBridge()
         self.last_frame_time = 0.0
-        self.lock = threading.Lock()
-        self.loop = None  # Initialize loop reference
+
         
         # ROS Subscription
         self.subscription = self.create_subscription(
@@ -48,99 +45,8 @@ class CameraStreamerNode(Node):
             self.image_callback,
             10
         )
-        self.get_logger().info(f"Subscribed to {self.topic_name}. Streaming on port {self.ws_port}")
+        self.get_logger().info(f"Subscribed to {self.topic_name}.")
         
-        # Start WebSocket Server in Background Thread
-        self.ws_thread = threading.Thread(target=self.run_websocket_server, daemon=True)
-        self.ws_thread.start()
-
-    def run_websocket_server(self):
-        """Runs the asyncio event loop in a separate thread for Video Streaming (WSS)"""
-        # 1. Create a new event loop for this thread
-        self.loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(self.loop)
-        
-        # 2. Setup SSL Context (Same as your control node)
-        ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        try:
-            pkg_share = get_package_share_directory('quest3_webxr_ros2')
-            cert_path = Path(pkg_share) / 'webxr_app' / 'cert.pem'
-            key_path = Path(pkg_share) / 'webxr_app' / 'key.pem'
-        except Exception:
-            pkg_dir = Path(__file__).parent
-            cert_path = pkg_dir / 'webxr_app' / 'cert.pem'
-            key_path = pkg_dir / 'webxr_app' / 'key.pem'
-
-        if cert_path.exists() and key_path.exists():
-            ssl_context.load_cert_chain(str(cert_path), str(key_path))
-            logger.info(f"SSL Certificates loaded. Starting WSS on port {self.ws_port}")
-        else:
-            logger.warning(f"SSL certificates NOT found. Starting insecure WS.")
-            ssl_context = None
-
-        # 3. Define the Handler (SIMPLIFIED for Video Only)
-        async def handler(websocket):
-            """Handle WebSocket connection: Just track connection, don't read messages."""
-            client_addr = f"{websocket.remote_address[0]}:{websocket.remote_address[1]}"
-            logger.info(f"Video Client connected: {client_addr}")
-            
-            # Add to clients set
-            async with self.lock:
-                self._clients.add(websocket)
-            
-            try:
-                # We DO NOT read messages here. We only wait for the connection to close.
-                # If we try to read, and the client doesn't send anything, we hang.
-                await websocket.wait_closed()
-            except websockets.exceptions.ConnectionClosed:
-                pass
-            except Exception as e:
-                logger.error(f"Video client error: {e}")
-            finally:
-                # Remove from clients set
-                async with self.lock:
-                    self._clients.discard(websocket)
-                logger.info(f"Video Client disconnected: {client_addr}")
-
-        # 4. Start the server
-        try:
-            if ssl_context:
-                # Use the configured port (8081)
-                self.loop.run_until_complete(websockets.serve(
-                    handler, 
-                    "0.0.0.0", 
-                    self.ws_port, 
-                    ssl=ssl_context,
-                    ping_interval=20, # Keepalive
-                    ping_timeout=20
-                ))
-            else:
-                self.loop.run_until_complete(websockets.serve(
-                    handler, 
-                    "0.0.0.0", 
-                    self.ws_port,
-                    ping_interval=20,
-                    ping_timeout=20
-                ))
-        except Exception as e:
-            logger.error(f"WebSocket server error: {e}")
-        finally:
-            self.loop.close()
-
-    
-
-    async def _broadcast(self, payload):
-        """Coroutine to send data to all clients"""
-        dead_clients = []
-        async with self.lock:
-            for client in self._clients:
-                try:
-                    await client.send(payload)
-                except Exception:
-                    dead_clients.append(client)
-            
-            for dead in dead_clients:
-                self._clients.discard(dead)
 
     def image_callback(self, msg):
         """Callback from ROS. Compresses and broadcasts to WebSocket clients."""
@@ -154,6 +60,7 @@ class CameraStreamerNode(Node):
         try:
             # Convert ROS Image to OpenCV
             cv_image = self.bridge.imgmsg_to_cv2(msg, desired_encoding="bgr8")
+            cv2.imshow('Webcam', cv_image)  # Display the frame in an OpenCV window
             
             # Compress to JPEG
             encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), self.quality]
@@ -170,18 +77,127 @@ class CameraStreamerNode(Node):
             }
             payload_json = json.dumps(payload)
 
-            # Broadcast to all clients
+            """ # Broadcast to all clients
             if self._clients and self.loop:
                 # Schedule the broadcast on the stored loop
                 # This is the CORRECTED line (using self.loop, not self.loop_ref)
-                asyncio.run_coroutine_threadsafe(self._broadcast(payload_json), self.loop)
+                asyncio.run_coroutine_threadsafe(self._broadcast(payload_json), self.loop) """
                 
         except Exception as e:
             self.get_logger().error(f"Error processing image: {e}")
 
+async def async_run_socket():
+
+    host = '0.0.0.0'
+    ws_port = 8081
+    wss_port = 8445
+    _clients = set()
+
+
+    async def register_client(websocket, path=None):
+        """Register a new WebSocket client"""
+        _clients.add(websocket)
+        client_addr = f"{websocket.remote_address[0]}:{websocket.remote_address[1]}"
+        logger.info(f"New Quest 3 client connected: {client_addr}")
+    
+    async def unregister_client(websocket):
+        """Unregister a WebSocket client"""
+        _clients.discard(websocket)
+        client_addr = f"{websocket.remote_address[0]}:{websocket.remote_address[1]}"
+        logger.info(f"Quest 3 client disconnected: {client_addr}")
+    
+    async def handle_message(websocket, message):
+        """Handle incoming WebSocket messages"""
+    
+    async def handle_client(websocket, path=None):
+        """Handle WebSocket client connection"""
+        await register_client(websocket)
+        try:
+            async for message in websocket:
+                await handle_message(websocket, message)
+        except websockets.exceptions.ConnectionClosed:
+            pass
+        finally:
+            await unregister_client(websocket)
+
+    async def start_websocket_servers():
+        """Start WebSocket servers (WS and WSS)"""
+        # Start regular WebSocket server
+        ws_server = await serve(
+            handle_client,
+            host,
+            ws_port,
+            ping_interval=30,
+            ping_timeout=20
+        )
+        logger.info(f"WebSocket server started on ws://{host}:{ws_port}")
+        
+        # Start secure WebSocket server
+        try:
+            ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            try:
+                pkg_share_dir = get_package_share_directory('quest3_webxr_ros2')
+                cert_file = Path(pkg_share_dir) / 'webxr_app' / 'cert.pem'
+                key_file = Path(pkg_share_dir) / 'webxr_app' / 'key.pem'
+            except:
+                # Fallback to relative path for development
+                cert_file = Path(__file__).parent / '..' / 'webxr_app' / 'cert.pem'
+                key_file = Path(__file__).parent / '..' / 'webxr_app' / 'key.pem'
+            
+            if cert_file.exists() and key_file.exists():
+                ssl_context.load_cert_chain(str(cert_file), str(key_file))
+                
+                wss_server = await serve(
+                    handle_client,
+                    host,
+                    wss_port,
+                    ssl=ssl_context,
+                    ping_interval=30,
+                    ping_timeout=20
+                )
+                logger.info(f"Secure WebSocket server started on wss://{host}:{wss_port}")
+            else:
+                logger.warning("SSL certificates not found, WSS server not started")
+                
+        except Exception as e:
+            logger.warning(f"Could not start WSS server: {e}")
+        
+        return ws_server
+
+    ws_server = await start_websocket_servers()
+
+    try:
+        # Keep server running
+        await asyncio.Future()  # Run forever
+    except KeyboardInterrupt:
+        logger.info("Shutdown requested")
+    finally:
+        ws_server.close()
+        await ws_server.wait_closed()
+
+""" async def _broadcast(self, payload):
+    dead_clients = []
+    async with self.lock:
+        for client in self._clients:
+            try:
+                await client.send(payload)
+            except Exception:
+                dead_clients.append(client)
+        
+        for dead in dead_clients:
+            self._clients.discard(dead) """
+
+def start_thread():
+    # Run the server
+    asyncio.run(async_run_socket())
+
 def main():
     rclpy.init()
     node = CameraStreamerNode()
+
+    t = threading.Thread(target=start_thread)
+    t.start()
+
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

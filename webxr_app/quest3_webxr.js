@@ -167,7 +167,7 @@ class Quest3WebXRROS2 {
         this.log('Setting up Video WebSocket connection...');
         
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const port = '8081';
+        const port = window.location.protocol === 'https:' ? '8445' : '8081';
         const wsUrl = `${protocol}//${window.location.hostname}:${port}`;
         
         this.videoSocket = new WebSocket(wsUrl);
