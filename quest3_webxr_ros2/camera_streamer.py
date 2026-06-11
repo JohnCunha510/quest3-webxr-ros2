@@ -34,7 +34,7 @@ class CameraStreamerNode(Node):
         # Configuration
         self.topic_name = self.declare_parameter('camera_topic', '/webcam_image').value
         self.quality = self.declare_parameter('jpeg_quality', 85).value
-        self.max_fps = self.declare_parameter('stream_fps', 15).value
+        self.max_fps = self.declare_parameter('stream_fps', 30).value
         
         # State
         self.bridge = CvBridge()

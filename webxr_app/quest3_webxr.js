@@ -62,7 +62,7 @@ class Quest3WebXRROS2 {
         
         try {
             // Create WebGL context with xrCompatible flag and alpha support
-            this.gl = this.canvas.getContext('webgl', { 
+            this.gl = this.canvas.getContext('webgl2', { 
                 xrCompatible: true,
                 antialias: true,
                 depth: true,
@@ -101,9 +101,7 @@ class Quest3WebXRROS2 {
     initVideoPlane() {
         const gl = this.gl;
 
-        // ----------------------------
-        // 1. Create texture
-        // ----------------------------
+        // 1. Create Texture
         this.videoTexture = gl.createTexture();
         gl.bindTexture(gl.TEXTURE_2D, this.videoTexture);
 
@@ -116,22 +114,31 @@ class Quest3WebXRROS2 {
             0,
             gl.RGBA,
             gl.UNSIGNED_BYTE,
-            new Uint8Array([0, 0, 0, 255])
+            new Uint8Array([0, 0, 255, 0])
         );
 
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
-        // ----------------------------
+
         // 2. Shaders
-        // ----------------------------
         const vsSource = `
-            attribute vec2 aPosition;
+            attribute vec2 aPosition;      // Quad corner (-1 to 1)
             attribute vec2 aTexCoord;
+            uniform mat4 uViewMatrix;      // Provided by WebXR for CURRENT eye
+            uniform mat4 uProjectionMatrix; // Provided by WebXR for CURRENT eye
             varying vec2 vTexCoord;
+            uniform float uDepth;          // Distance from user (e.g., 1.0 to 2.0 meters)
 
             void main() {
-                gl_Position = vec4(aPosition, 0.0, 1.0);
+                // Create a 3D position from the 2D quad, pushing it out to 'uDepth'
+                vec4 pos = vec4(aPosition.x, aPosition.y, -uDepth, 1.0);
+                
+                // Transform through View -> Projection
+                gl_Position = uProjectionMatrix * pos;
+                
                 vTexCoord = aTexCoord;
             }
         `;
@@ -150,6 +157,9 @@ class Quest3WebXRROS2 {
             const shader = gl.createShader(type);
             gl.shaderSource(shader, source);
             gl.compileShader(shader);
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                console.error("Shader compile error:", gl.getShaderInfoLog(shader));
+            }
             return shader;
         };
 
@@ -161,22 +171,34 @@ class Quest3WebXRROS2 {
         gl.attachShader(this.program, fs);
         gl.linkProgram(this.program);
 
-        // ----------------------------
-        // 3. Quad geometry (2 triangles)
-        // ----------------------------
-        const vertices = new Float32Array([
-            -0.8,  0.5,   0.0, 0.0,
-            -0.8, -0.5,   0.0, 1.0,
-            0.8, -0.5,   1.0, 1.0,
+         if (!gl.getProgramParameter(this.program, gl.LINK_STATUS)) {
+            console.error("Program link error:", gl.getProgramInfoLog(this.program));
+        }
 
-            -0.8,  0.5,   0.0, 0.0,
-            0.8, -0.5,   1.0, 1.0,
-            0.8,  0.5,   1.0, 0.0
+        // Get Uniform Locations
+        this.uViewLoc = gl.getUniformLocation(this.program, "uViewMatrix");
+        this.uProjLoc = gl.getUniformLocation(this.program, "uProjectionMatrix");
+        this.uDepthLoc = gl.getUniformLocation(this.program, "uDepth");
+
+        // 3. Geometry (Quad covering full screen roughly, adjusted by aspect ratio later if needed)
+        // We'll stick to normalized coords (-0.5 to 0.5) so it fits in the view frustum
+        const vertices = new Float32Array([
+            -1.0, 0.5,      0.0, 0.0,
+            -1.0, -1.0,     0.0, 1.0,
+            1.0, -1.0,      1.0, 1.0,
+            
+            -1.0, 0.5,      0.0, 0.0,
+            1.0, 0.5,       1.0, 0.0,
+            1.0, -1.0,      1.0, 1.0
         ]);
 
-        this.videoBuffer = gl.createBuffer();
-        gl.bindBuffer(gl.ARRAY_BUFFER, this.videoBuffer);
+        this.positionBuffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.positionBuffer);
         gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+
+        // Store attrib locations
+        this.aPosLoc = gl.getAttribLocation(this.program, "aPosition");
+        this.aUvLoc = gl.getAttribLocation(this.program, "aTexCoord");
     }
     
     checkWebXRSupport() {
@@ -358,14 +380,15 @@ class Quest3WebXRROS2 {
                     gl.bindFramebuffer(gl.FRAMEBUFFER, session.renderState.baseLayer.framebuffer);
                     gl.clearColor(0, 0, 0, 0);
                     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+                    gl.enable(gl.DEPTH_TEST);
 
                     gl.useProgram(this.program);
 
                     if (this.latestBitmap) {
                         const gl = this.gl;
-
-                        gl.bindTextu1re(gl.TEXTURE_2D, this.videoTexture);
-
+                        
+                        gl.bindTexture(gl.TEXTURE_2D, this.videoTexture);
+                        
                         gl.texImage2D(
                             gl.TEXTURE_2D,
                             0,
@@ -374,30 +397,37 @@ class Quest3WebXRROS2 {
                             gl.UNSIGNED_BYTE,
                             this.latestBitmap
                         );
-
-                        this.latestBitmap = null; // consume frame
+                        
+                        this.latestBitmap.close(); // Free memory
+                        this.latestBitmap = null;
+                        
                     }
 
                     for (const view of pose.views) {
                         const viewport = session.renderState.baseLayer.getViewport(view);
                         gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
 
-                        // Bind video texture
+                        
+                        // BIND GEOMETRY
+                        gl.bindBuffer(gl.ARRAY_BUFFER, this.positionBuffer);
+                        gl.enableVertexAttribArray(this.aPosLoc);
+                        gl.vertexAttribPointer(this.aPosLoc, 2, gl.FLOAT, false, 4 * Float32Array.BYTES_PER_ELEMENT, 0);
+                        
+                        gl.enableVertexAttribArray(this.aUvLoc);
+                        gl.vertexAttribPointer(this.aUvLoc, 2, gl.FLOAT, false, 4 * Float32Array.BYTES_PER_ELEMENT, 2 * Float32Array.BYTES_PER_ELEMENT);
+
+                        // --- 3. SET STEREO MATRICES FOR THIS EYE ---
+                        // These matrices account for IPD and lens distortion automatically
+                        gl.uniformMatrix4fv(this.uViewLoc, false, view.transform.inverse.matrix);
+                        gl.uniformMatrix4fv(this.uProjLoc, false, view.projectionMatrix);
+                        
+                        // Set depth: How far away does the screen look? (1.0 to 3.0 usually feels natural)
+                        gl.uniform1f(this.uDepthLoc, 1.2); 
+                        
+                        // Bind texture and draw
+                        gl.activeTexture(gl.TEXTURE0);
                         gl.bindTexture(gl.TEXTURE_2D, this.videoTexture);
-
-                        // Bind geometry
-                        gl.bindBuffer(gl.ARRAY_BUFFER, this.videoBuffer);
-
-                        const aPos = gl.getAttribLocation(this.program, "aPosition");
-                        const aUV = gl.getAttribLocation(this.program, "aTexCoord");
-
-                        gl.enableVertexAttribArray(aPos);
-                        gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 16, 0);
-
-                        gl.enableVertexAttribArray(aUV);
-                        gl.vertexAttribPointer(aUV, 2, gl.FLOAT, false, 16, 8);
-
-                        // Draw quad
+                        
                         gl.drawArrays(gl.TRIANGLES, 0, 6);
                     }
 
