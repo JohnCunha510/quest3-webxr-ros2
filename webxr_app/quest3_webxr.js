@@ -35,12 +35,16 @@ class Quest3WebXRROS2 {
         // Get canvas and setup WebGL context
         this.canvas = document.getElementById('xr-canvas');
         this.setupWebGL();
+        this.initVideoPlane();
+        this.initAuxVideoPlane();
         
         // Check WebXR support
         this.checkWebXRSupport();
         
-        // Set up WebSocket connection
-        this.setupWebSocket();
+        // Set up WebSocket connections
+        this.setupControlSocket();
+        this.setupVideoSocket();
+        this.setupAuxVideoSocket();
         
         // Set up event listeners
         document.getElementById('enter-vr-btn').addEventListener('click', () => this.enterVR());
@@ -60,7 +64,7 @@ class Quest3WebXRROS2 {
         
         try {
             // Create WebGL context with xrCompatible flag and alpha support
-            this.gl = this.canvas.getContext('webgl', { 
+            this.gl = this.canvas.getContext('webgl2', { 
                 xrCompatible: true,
                 antialias: true,
                 depth: true,
@@ -94,6 +98,148 @@ class Quest3WebXRROS2 {
             document.getElementById('webgl-status').className = 'status error';
             document.getElementById('webgl-status-text').textContent = 'Failed';
         }
+    }
+
+    initVideoPlane() {
+        const gl = this.gl;
+
+        // 1. Create Texture
+        this.videoTexture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, this.videoTexture);
+
+        gl.texImage2D(
+            gl.TEXTURE_2D,
+            0,
+            gl.RGBA,
+            1,
+            1,
+            0,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            new Uint8Array([0, 0, 255, 255])
+        );
+
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+
+        // 2. Shaders
+        const vsSource = `
+            attribute vec3 aPosition;      // Quad corner (-1 to 1)
+            attribute vec2 aTexCoord;
+            uniform mat4 uViewMatrix;      // Provided by WebXR for CURRENT eye
+            uniform mat4 uProjectionMatrix; // Provided by WebXR for CURRENT eye
+            varying vec2 vTexCoord;
+
+            void main() {
+                vec4 pos = vec4(aPosition.x, aPosition.y, aPosition.z, 1.0);
+                
+                // Transform through View -> Projection
+                gl_Position = uProjectionMatrix * uViewMatrix * pos;
+                
+                vTexCoord = aTexCoord;
+            }
+        `;
+
+        const fsSource = `
+            precision mediump float;
+            varying vec2 vTexCoord;
+            uniform sampler2D uTexture;
+
+            void main() {
+                gl_FragColor = texture2D(uTexture, vTexCoord);
+            }
+        `;
+
+        const compileShader = (type, source) => {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                console.error("Shader compile error:", gl.getShaderInfoLog(shader));
+            }
+            return shader;
+        };
+
+        const vs = compileShader(gl.VERTEX_SHADER, vsSource);
+        const fs = compileShader(gl.FRAGMENT_SHADER, fsSource);
+
+        this.program = gl.createProgram();
+        gl.attachShader(this.program, vs);
+        gl.attachShader(this.program, fs);
+        gl.linkProgram(this.program);
+
+         if (!gl.getProgramParameter(this.program, gl.LINK_STATUS)) {
+            console.error("Program link error:", gl.getProgramInfoLog(this.program));
+        }
+
+        // Get Uniform Locations
+        this.uViewLoc = gl.getUniformLocation(this.program, "uViewMatrix");
+        this.uProjLoc = gl.getUniformLocation(this.program, "uProjectionMatrix");
+
+        // 3. Geometry (Quad covering full screen roughly, adjusted by aspect ratio later if needed)
+        // We'll stick to normalized coords (-0.5 to 0.5) so it fits in the view frustum
+        const depth = -2.5;
+        const size = 2.0;
+        const vertices = new Float32Array([
+            -1.0*size, 0.50*size, depth,   0.0, 0.0,
+            -1.0*size, -0.75*size, depth,  0.0, 1.0,
+            1.0*size, -0.75*size, depth,   1.0, 1.0,
+            
+            -1.0*size, 0.50*size, depth,   0.0, 0.0,
+            1.0*size, 0.50*size, depth,    1.0, 0.0,
+            1.0*size, -0.75*size, depth,   1.0, 1.0
+        ]);
+
+        this.positionBuffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.positionBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+
+        // Store attrib locations
+        this.aPosLoc = gl.getAttribLocation(this.program, "aPosition");
+        this.aUvLoc = gl.getAttribLocation(this.program, "aTexCoord");
+    }
+
+    initAuxVideoPlane() {
+        const gl = this.gl;
+
+        // 1. Create Texture
+        this.auxVideoTexture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, this.auxVideoTexture);
+
+        gl.texImage2D(
+            gl.TEXTURE_2D,
+            0,
+            gl.RGBA,
+            1,
+            1,
+            0,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            new Uint8Array([255, 0, 255, 255])
+        );
+
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+        const value1 = 1.2;
+        const vertices = new Float32Array([
+            -1.0, -0.55+value1, -0.8,  0.0, 0.0,
+            -1.0, -1.0+value1, -0.8,   0.0, 1.0,
+            -0.4, -1.0+value1, -1.0,   1.0, 1.0,
+            
+            -1.0, -0.55+value1, -0.8,  0.0, 0.0,
+            -0.4, -0.55+value1, -1.0,  1.0, 0.0,
+            -0.4, -1.0+value1, -1.0,   1.0, 1.0
+        ]);
+
+        this.auxPositionBuffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.auxPositionBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
     }
     
     checkWebXRSupport() {
@@ -130,38 +276,176 @@ class Quest3WebXRROS2 {
         });
     }
     
-    setupWebSocket() {
-        this.log('Setting up WebSocket connection...');
+    setupControlSocket() {
+        this.log('Setting up Control WebSocket connection...');
         
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const port = window.location.protocol === 'https:' ? '8444' : '8080';
         const wsUrl = `${protocol}//${window.location.hostname}:${port}`;
         
-        this.websocket = new WebSocket(wsUrl);
+        this.controlSocket = new WebSocket(wsUrl);
         
-        this.websocket.onopen = () => {
-            this.log('SUCCESS: WebSocket connected');
-            document.getElementById('ws-status').textContent = 'Connected';
-            document.getElementById('connection-status').className = 'status success';
+        this.controlSocket.onopen = () => {
+            this.log('SUCCESS: Control WebSocket connected');
+            document.getElementById('ws-ctl-status').textContent = 'Connected';
+            document.getElementById('connection-status-control').className = 'status success';
         };
         
-        this.websocket.onclose = () => {
-            this.log('WebSocket disconnected');
-            document.getElementById('ws-status').textContent = 'Disconnected';
-            document.getElementById('connection-status').className = 'status error';
+        this.controlSocket.onclose = () => {
+            this.log('Control WebSocket disconnected');
+            document.getElementById('ws-ctl-status').textContent = 'Disconnected';
+            document.getElementById('connection-status-control').className = 'status error';
         };
         
-        this.websocket.onerror = (error) => {
-            this.log('ERROR: WebSocket error: ' + error);
-            document.getElementById('ws-status').textContent = 'Error';
-            document.getElementById('connection-status').className = 'status error';
+        this.controlSocket.onerror = (error) => {
+            this.log('ERROR: Control WebSocket error: ' + error);
+            document.getElementById('ws-ctl-status').textContent = 'Error';
+            document.getElementById('connection-status-control').className = 'status error';
         };
         
-        this.websocket.onmessage = (event) => {
+        this.controlSocket.onmessage = (event) => {
             this.log('Received: ' + event.data);
         };
     }
     
+    setupVideoSocket() {
+        this.log('Setting up Video WebSocket connection...');
+        
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const port = window.location.protocol === 'https:' ? '8445' : '8081';
+        const wsUrl = `${protocol}//${window.location.hostname}:${port}`;
+        
+        this.videoSocket = new WebSocket(wsUrl);
+        
+        this.videoSocket.onopen = () => {
+            this.log('SUCCESS: Video WebSocket connected');
+            document.getElementById('ws-str-status').textContent = 'Connected';
+            document.getElementById('connection-status-video').className = 'status success';
+        };
+        
+        this.videoSocket.onclose = () => {
+            this.log('Video WebSocket disconnected');
+            document.getElementById('ws-str-status').textContent = 'Disconnected';
+            document.getElementById('connection-status-video').className = 'status error';
+        };
+        
+        this.videoSocket.onerror = (error) => {
+            this.log('ERROR: Video WebSocket error: ' + error);
+            document.getElementById('ws-str-status').textContent = 'Error';
+            document.getElementById('connection-status-video').className = 'status error';
+        };
+        
+        this.videoSocket.binaryType = "arraybuffer";
+
+        this.videoSocket.onmessage = async (event) => {
+            const blob = new Blob([event.data], { type: "image/jpeg" });
+            
+            this.latestBitmap = await createImageBitmap(blob);
+
+            // 2. Manage DOM Preview
+            const img = document.getElementById('camera-feed');
+            
+            if (img) {
+                // CRITICAL: Revoke the PREVIOUS URL immediately before creating a new one
+                if (this.lastObjectUrl) {
+                    try {
+                        URL.revokeObjectURL(this.lastObjectUrl);
+                    } catch (e) {
+                        console.warn("Failed to revoke old URL:", e);
+                    }
+                }
+
+                // Create new URL
+                const objectUrl = URL.createObjectURL(blob);
+                
+                // Store it for next time
+                this.lastObjectUrl = objectUrl;
+
+                // Assign to image
+                img.src = objectUrl;
+                
+                // OPTIONAL: Clean up on load just in case, though we do it proactively now
+                img.onload = () => {
+                    // We rely on the proactive cleanup above, but this is a safety net
+                    // If you want to be extra safe, you could set it here too, 
+                    // but the proactive method is better for speed.
+                };
+            }
+            
+            // Note: Do NOT revoke the current URL here! It's still needed by the <img> tag.
+            // We wait until the NEXT message arrives to revoke THIS one.
+        };
+    }
+
+    setupAuxVideoSocket() {
+        this.log('Setting up Aux Video WebSocket connection...');
+        
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const port = window.location.protocol === 'https:' ? '8446' : '8082';
+        const wsUrl = `${protocol}//${window.location.hostname}:${port}`;
+        
+        this.auxVideoSocket = new WebSocket(wsUrl);
+        
+        this.auxVideoSocket.onopen = () => {
+            this.log('SUCCESS: Aux Video WebSocket connected');
+            document.getElementById('ws-aux-str-status').textContent = 'Connected';
+            document.getElementById('connection-status-video-aux').className = 'status success';
+        };
+        
+        this.auxVideoSocket.onclose = () => {
+            this.log('Aux Video WebSocket disconnected');
+            document.getElementById('ws-aux-str-status').textContent = 'Disconnected';
+            document.getElementById('connection-status-video-aux').className = 'status error';
+        };
+        
+        this.auxVideoSocket.onerror = (error) => {
+            this.log('ERROR: Aux Video WebSocket error: ' + error);
+            document.getElementById('ws-aux-str-status').textContent = 'Error';
+            document.getElementById('connection-status-video-aux').className = 'status error';
+        };
+        
+        this.auxVideoSocket.binaryType = "arraybuffer";
+
+        this.auxVideoSocket.onmessage = async (event) => {
+            const blob = new Blob([event.data], { type: "image/jpeg" });
+            
+            this.auxLatestBitmap = await createImageBitmap(blob);
+
+            // 2. Manage DOM Preview
+            const img = document.getElementById('camera-feed-aux');
+            
+            if (img) {
+                // CRITICAL: Revoke the PREVIOUS URL immediately before creating a new one
+                if (this.auxLastObjectUrl) {
+                    try {
+                        URL.revokeObjectURL(this.auxLastObjectUrl);
+                    } catch (e) {
+                        console.warn("Failed to revoke old URL:", e);
+                    }
+                }
+
+                // Create new URL
+                const objectUrl = URL.createObjectURL(blob);
+                
+                // Store it for next time
+                this.auxLastObjectUrl = objectUrl;
+
+                // Assign to image
+                img.src = objectUrl;
+                
+                // OPTIONAL: Clean up on load just in case, though we do it proactively now
+                img.onload = () => {
+                    // We rely on the proactive cleanup above, but this is a safety net
+                    // If you want to be extra safe, you could set it here too, 
+                    // but the proactive method is better for speed.
+                };
+            }
+            
+            // Note: Do NOT revoke the current URL here! It's still needed by the <img> tag.
+            // We wait until the NEXT message arrives to revoke THIS one.
+        };
+    }
+
     async enterVR() {
         try {
             this.log('Attempting to enter VR...');
@@ -227,23 +511,85 @@ class Quest3WebXRROS2 {
                 const pose = frame.getViewerPose(this.xrReferenceSpace);
                 
                 if (pose) {
-                    // Bind the framebuffer
                     gl.bindFramebuffer(gl.FRAMEBUFFER, session.renderState.baseLayer.framebuffer);
-                    
-                    // Clear the screen
+                    gl.clearColor(0, 0, 0, 0);
                     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-                    
-                    // Render for each view
+                    gl.enable(gl.DEPTH_TEST);
+
+                    gl.useProgram(this.program);
+
+                    if (this.latestBitmap) {
+                        const gl = this.gl;
+                        
+                        gl.bindTexture(gl.TEXTURE_2D, this.videoTexture);
+                        
+                        gl.texImage2D(
+                            gl.TEXTURE_2D,
+                            0,
+                            gl.RGBA,
+                            gl.RGBA,
+                            gl.UNSIGNED_BYTE,
+                            this.latestBitmap
+                        );
+                        
+                        this.latestBitmap.close(); // Free memory
+                        this.latestBitmap = null;
+                        
+                    }
+
+                    if (this.auxLatestBitmap) {
+                        const gl = this.gl;
+                        
+                        gl.bindTexture(gl.TEXTURE_2D, this.auxVideoTexture);
+                        
+                        gl.texImage2D(
+                            gl.TEXTURE_2D,
+                            0,
+                            gl.RGBA,
+                            gl.RGBA,
+                            gl.UNSIGNED_BYTE,
+                            this.auxLatestBitmap
+                        );
+                        
+                        this.auxLatestBitmap.close(); // Free memory
+                        this.auxLatestBitmap = null;
+
+
+                        
+                    }
+
                     for (const view of pose.views) {
                         const viewport = session.renderState.baseLayer.getViewport(view);
                         gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
+
+                        gl.uniformMatrix4fv(this.uViewLoc, false, new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]));
+                        gl.uniformMatrix4fv(this.uProjLoc, false, view.projectionMatrix);
                         
-                        // Transparent background for passthrough
-                        gl.clearColor(0.0, 0.0, 0.0, 0.0);
-                        gl.clear(gl.COLOR_BUFFER_BIT);
-                    }
+                        // BIND GEOMETRY main screen
+                        gl.bindBuffer(gl.ARRAY_BUFFER, this.positionBuffer);
+                        gl.enableVertexAttribArray(this.aPosLoc);
+                        gl.vertexAttribPointer(this.aPosLoc, 3, gl.FLOAT, false, 5 * Float32Array.BYTES_PER_ELEMENT, 0);
+                        gl.enableVertexAttribArray(this.aUvLoc);
+                        gl.vertexAttribPointer(this.aUvLoc, 2, gl.FLOAT, false, 5 * Float32Array.BYTES_PER_ELEMENT, 3 * Float32Array.BYTES_PER_ELEMENT);
+                        
+                        gl.activeTexture(gl.TEXTURE0);
+                        gl.bindTexture(gl.TEXTURE_2D, this.videoTexture);
+                        gl.drawArrays(gl.TRIANGLES, 0, 6);
+                        
+
+                        gl.uniformMatrix4fv(this.uViewLoc, false, view.transform.inverse.matrix);
+                        gl.uniformMatrix4fv(this.uProjLoc, false, view.projectionMatrix);
+
+                        // BIND GEOMETRY aux screen
+                        gl.bindBuffer(gl.ARRAY_BUFFER, this.auxPositionBuffer);
+                        gl.enableVertexAttribArray(this.aPosLoc);
+                        gl.vertexAttribPointer(this.aPosLoc, 3, gl.FLOAT, false, 5 * Float32Array.BYTES_PER_ELEMENT, 0);
                     
-                    // Update controller and headset data
+                        gl.bindTexture(gl.TEXTURE_2D, this.auxVideoTexture);
+                        
+                        gl.drawArrays(gl.TRIANGLES, 0, 6);
+                    }
+
                     this.updateQuest3Data(frame);
                 }
                 
@@ -408,7 +754,7 @@ class Quest3WebXRROS2 {
     }
     
     sendQuest3Data() {
-        if (this.websocket && this.websocket.readyState === WebSocket.OPEN) {
+        if (this.controlSocket && this.controlSocket.readyState === WebSocket.OPEN) {
             const data = {
                 type: 'quest3_data',
                 timestamp: Date.now(),
@@ -436,7 +782,7 @@ class Quest3WebXRROS2 {
             //     }
             // }
             
-            this.websocket.send(JSON.stringify(data));
+            this.controlSocket.send(JSON.stringify(data));
         }
     }
     

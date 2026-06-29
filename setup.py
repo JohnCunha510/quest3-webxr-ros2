@@ -24,6 +24,8 @@ setup(
     entry_points={
         'console_scripts': [
             'quest3_webxr_server = quest3_webxr_ros2.webxr_server:main',
+            'quest3_camera_main = quest3_webxr_ros2.main_camera_streamer:main',
+            'quest3_camera_aux = quest3_webxr_ros2.aux_camera_streamer:main',
         ],
     },
 )
