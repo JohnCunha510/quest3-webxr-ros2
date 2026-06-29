@@ -29,10 +29,11 @@ ros_to_ws = Queue()
 
 class CameraStreamerNode(Node):
     def __init__(self):
-        super().__init__('camera_streamer_node')
+        super().__init__('main_camera_socket')
         
         # Configuration
-        self.topic_name = self.declare_parameter('camera_topic', '/webcam_image').value
+        #self.topic_name = self.declare_parameter('camera_topic', '/camera/camera/color/image_raw').value
+        self.topic_name = self.declare_parameter('camera_topic', '/usbcam_image').value
         self.quality = self.declare_parameter('jpeg_quality', 85).value
         self.max_fps = self.declare_parameter('stream_fps', 30).value
         
@@ -63,7 +64,7 @@ class CameraStreamerNode(Node):
         try:
             # Convert ROS Image to OpenCV
             cv_image = self.bridge.imgmsg_to_cv2(msg, desired_encoding="bgr8")
-            cv2.imshow('Webcam', cv_image)  # Display the frame in an OpenCV window
+            #cv2.imshow('Webcam', cv_image)  # Display the frame in an OpenCV window
             key = cv2.waitKey(1) & 0xFF
             
             if key == ord('q'):

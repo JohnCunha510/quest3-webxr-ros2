@@ -36,6 +36,7 @@ class Quest3WebXRROS2 {
         this.canvas = document.getElementById('xr-canvas');
         this.setupWebGL();
         this.initVideoPlane();
+        this.initAuxVideoPlane();
         
         // Check WebXR support
         this.checkWebXRSupport();
@@ -43,6 +44,7 @@ class Quest3WebXRROS2 {
         // Set up WebSocket connections
         this.setupControlSocket();
         this.setupVideoSocket();
+        this.setupAuxVideoSocket();
         
         // Set up event listeners
         document.getElementById('enter-vr-btn').addEventListener('click', () => this.enterVR());
@@ -114,7 +116,7 @@ class Quest3WebXRROS2 {
             0,
             gl.RGBA,
             gl.UNSIGNED_BYTE,
-            new Uint8Array([0, 0, 255, 0])
+            new Uint8Array([0, 0, 255, 255])
         );
 
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -125,19 +127,17 @@ class Quest3WebXRROS2 {
 
         // 2. Shaders
         const vsSource = `
-            attribute vec2 aPosition;      // Quad corner (-1 to 1)
+            attribute vec3 aPosition;      // Quad corner (-1 to 1)
             attribute vec2 aTexCoord;
             uniform mat4 uViewMatrix;      // Provided by WebXR for CURRENT eye
             uniform mat4 uProjectionMatrix; // Provided by WebXR for CURRENT eye
             varying vec2 vTexCoord;
-            uniform float uDepth;          // Distance from user (e.g., 1.0 to 2.0 meters)
 
             void main() {
-                // Create a 3D position from the 2D quad, pushing it out to 'uDepth'
-                vec4 pos = vec4(aPosition.x, aPosition.y, -uDepth, 1.0);
+                vec4 pos = vec4(aPosition.x, aPosition.y, aPosition.z, 1.0);
                 
                 // Transform through View -> Projection
-                gl_Position = uProjectionMatrix * pos;
+                gl_Position = uProjectionMatrix * uViewMatrix * pos;
                 
                 vTexCoord = aTexCoord;
             }
@@ -178,18 +178,19 @@ class Quest3WebXRROS2 {
         // Get Uniform Locations
         this.uViewLoc = gl.getUniformLocation(this.program, "uViewMatrix");
         this.uProjLoc = gl.getUniformLocation(this.program, "uProjectionMatrix");
-        this.uDepthLoc = gl.getUniformLocation(this.program, "uDepth");
 
         // 3. Geometry (Quad covering full screen roughly, adjusted by aspect ratio later if needed)
         // We'll stick to normalized coords (-0.5 to 0.5) so it fits in the view frustum
+        const depth = -2.5;
+        const size = 2.0;
         const vertices = new Float32Array([
-            -1.0, 0.5,      0.0, 0.0,
-            -1.0, -1.0,     0.0, 1.0,
-            1.0, -1.0,      1.0, 1.0,
+            -1.0*size, 0.50*size, depth,   0.0, 0.0,
+            -1.0*size, -0.75*size, depth,  0.0, 1.0,
+            1.0*size, -0.75*size, depth,   1.0, 1.0,
             
-            -1.0, 0.5,      0.0, 0.0,
-            1.0, 0.5,       1.0, 0.0,
-            1.0, -1.0,      1.0, 1.0
+            -1.0*size, 0.50*size, depth,   0.0, 0.0,
+            1.0*size, 0.50*size, depth,    1.0, 0.0,
+            1.0*size, -0.75*size, depth,   1.0, 1.0
         ]);
 
         this.positionBuffer = gl.createBuffer();
@@ -199,6 +200,46 @@ class Quest3WebXRROS2 {
         // Store attrib locations
         this.aPosLoc = gl.getAttribLocation(this.program, "aPosition");
         this.aUvLoc = gl.getAttribLocation(this.program, "aTexCoord");
+    }
+
+    initAuxVideoPlane() {
+        const gl = this.gl;
+
+        // 1. Create Texture
+        this.auxVideoTexture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, this.auxVideoTexture);
+
+        gl.texImage2D(
+            gl.TEXTURE_2D,
+            0,
+            gl.RGBA,
+            1,
+            1,
+            0,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            new Uint8Array([255, 0, 255, 255])
+        );
+
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+        const value1 = 1.2;
+        const vertices = new Float32Array([
+            -1.0, -0.55+value1, -0.8,  0.0, 0.0,
+            -1.0, -1.0+value1, -0.8,   0.0, 1.0,
+            -0.4, -1.0+value1, -1.0,   1.0, 1.0,
+            
+            -1.0, -0.55+value1, -0.8,  0.0, 0.0,
+            -0.4, -0.55+value1, -1.0,  1.0, 0.0,
+            -0.4, -1.0+value1, -1.0,   1.0, 1.0
+        ]);
+
+        this.auxPositionBuffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.auxPositionBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
     }
     
     checkWebXRSupport() {
@@ -301,14 +342,107 @@ class Quest3WebXRROS2 {
             
             this.latestBitmap = await createImageBitmap(blob);
 
-            // DOM preview (optional)
-            const objectUrl = URL.createObjectURL(blob);
+            // 2. Manage DOM Preview
             const img = document.getElementById('camera-feed');
-
+            
             if (img) {
+                // CRITICAL: Revoke the PREVIOUS URL immediately before creating a new one
+                if (this.lastObjectUrl) {
+                    try {
+                        URL.revokeObjectURL(this.lastObjectUrl);
+                    } catch (e) {
+                        console.warn("Failed to revoke old URL:", e);
+                    }
+                }
+
+                // Create new URL
+                const objectUrl = URL.createObjectURL(blob);
+                
+                // Store it for next time
+                this.lastObjectUrl = objectUrl;
+
+                // Assign to image
                 img.src = objectUrl;
-                img.onload = () => URL.revokeObjectURL(objectUrl);
+                
+                // OPTIONAL: Clean up on load just in case, though we do it proactively now
+                img.onload = () => {
+                    // We rely on the proactive cleanup above, but this is a safety net
+                    // If you want to be extra safe, you could set it here too, 
+                    // but the proactive method is better for speed.
+                };
             }
+            
+            // Note: Do NOT revoke the current URL here! It's still needed by the <img> tag.
+            // We wait until the NEXT message arrives to revoke THIS one.
+        };
+    }
+
+    setupAuxVideoSocket() {
+        this.log('Setting up Aux Video WebSocket connection...');
+        
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const port = window.location.protocol === 'https:' ? '8446' : '8082';
+        const wsUrl = `${protocol}//${window.location.hostname}:${port}`;
+        
+        this.auxVideoSocket = new WebSocket(wsUrl);
+        
+        this.auxVideoSocket.onopen = () => {
+            this.log('SUCCESS: Aux Video WebSocket connected');
+            document.getElementById('ws-aux-str-status').textContent = 'Connected';
+            document.getElementById('connection-status-video-aux').className = 'status success';
+        };
+        
+        this.auxVideoSocket.onclose = () => {
+            this.log('Aux Video WebSocket disconnected');
+            document.getElementById('ws-aux-str-status').textContent = 'Disconnected';
+            document.getElementById('connection-status-video-aux').className = 'status error';
+        };
+        
+        this.auxVideoSocket.onerror = (error) => {
+            this.log('ERROR: Aux Video WebSocket error: ' + error);
+            document.getElementById('ws-aux-str-status').textContent = 'Error';
+            document.getElementById('connection-status-video-aux').className = 'status error';
+        };
+        
+        this.auxVideoSocket.binaryType = "arraybuffer";
+
+        this.auxVideoSocket.onmessage = async (event) => {
+            const blob = new Blob([event.data], { type: "image/jpeg" });
+            
+            this.auxLatestBitmap = await createImageBitmap(blob);
+
+            // 2. Manage DOM Preview
+            const img = document.getElementById('camera-feed-aux');
+            
+            if (img) {
+                // CRITICAL: Revoke the PREVIOUS URL immediately before creating a new one
+                if (this.auxLastObjectUrl) {
+                    try {
+                        URL.revokeObjectURL(this.auxLastObjectUrl);
+                    } catch (e) {
+                        console.warn("Failed to revoke old URL:", e);
+                    }
+                }
+
+                // Create new URL
+                const objectUrl = URL.createObjectURL(blob);
+                
+                // Store it for next time
+                this.auxLastObjectUrl = objectUrl;
+
+                // Assign to image
+                img.src = objectUrl;
+                
+                // OPTIONAL: Clean up on load just in case, though we do it proactively now
+                img.onload = () => {
+                    // We rely on the proactive cleanup above, but this is a safety net
+                    // If you want to be extra safe, you could set it here too, 
+                    // but the proactive method is better for speed.
+                };
+            }
+            
+            // Note: Do NOT revoke the current URL here! It's still needed by the <img> tag.
+            // We wait until the NEXT message arrives to revoke THIS one.
         };
     }
 
@@ -403,30 +537,55 @@ class Quest3WebXRROS2 {
                         
                     }
 
+                    if (this.auxLatestBitmap) {
+                        const gl = this.gl;
+                        
+                        gl.bindTexture(gl.TEXTURE_2D, this.auxVideoTexture);
+                        
+                        gl.texImage2D(
+                            gl.TEXTURE_2D,
+                            0,
+                            gl.RGBA,
+                            gl.RGBA,
+                            gl.UNSIGNED_BYTE,
+                            this.auxLatestBitmap
+                        );
+                        
+                        this.auxLatestBitmap.close(); // Free memory
+                        this.auxLatestBitmap = null;
+
+
+                        
+                    }
+
                     for (const view of pose.views) {
                         const viewport = session.renderState.baseLayer.getViewport(view);
                         gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
 
-                        
-                        // BIND GEOMETRY
-                        gl.bindBuffer(gl.ARRAY_BUFFER, this.positionBuffer);
-                        gl.enableVertexAttribArray(this.aPosLoc);
-                        gl.vertexAttribPointer(this.aPosLoc, 2, gl.FLOAT, false, 4 * Float32Array.BYTES_PER_ELEMENT, 0);
-                        
-                        gl.enableVertexAttribArray(this.aUvLoc);
-                        gl.vertexAttribPointer(this.aUvLoc, 2, gl.FLOAT, false, 4 * Float32Array.BYTES_PER_ELEMENT, 2 * Float32Array.BYTES_PER_ELEMENT);
-
-                        // --- 3. SET STEREO MATRICES FOR THIS EYE ---
-                        // These matrices account for IPD and lens distortion automatically
-                        gl.uniformMatrix4fv(this.uViewLoc, false, view.transform.inverse.matrix);
+                        gl.uniformMatrix4fv(this.uViewLoc, false, new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]));
                         gl.uniformMatrix4fv(this.uProjLoc, false, view.projectionMatrix);
                         
-                        // Set depth: How far away does the screen look? (1.0 to 3.0 usually feels natural)
-                        gl.uniform1f(this.uDepthLoc, 1.2); 
+                        // BIND GEOMETRY main screen
+                        gl.bindBuffer(gl.ARRAY_BUFFER, this.positionBuffer);
+                        gl.enableVertexAttribArray(this.aPosLoc);
+                        gl.vertexAttribPointer(this.aPosLoc, 3, gl.FLOAT, false, 5 * Float32Array.BYTES_PER_ELEMENT, 0);
+                        gl.enableVertexAttribArray(this.aUvLoc);
+                        gl.vertexAttribPointer(this.aUvLoc, 2, gl.FLOAT, false, 5 * Float32Array.BYTES_PER_ELEMENT, 3 * Float32Array.BYTES_PER_ELEMENT);
                         
-                        // Bind texture and draw
                         gl.activeTexture(gl.TEXTURE0);
                         gl.bindTexture(gl.TEXTURE_2D, this.videoTexture);
+                        gl.drawArrays(gl.TRIANGLES, 0, 6);
+                        
+
+                        gl.uniformMatrix4fv(this.uViewLoc, false, view.transform.inverse.matrix);
+                        gl.uniformMatrix4fv(this.uProjLoc, false, view.projectionMatrix);
+
+                        // BIND GEOMETRY aux screen
+                        gl.bindBuffer(gl.ARRAY_BUFFER, this.auxPositionBuffer);
+                        gl.enableVertexAttribArray(this.aPosLoc);
+                        gl.vertexAttribPointer(this.aPosLoc, 3, gl.FLOAT, false, 5 * Float32Array.BYTES_PER_ELEMENT, 0);
+                    
+                        gl.bindTexture(gl.TEXTURE_2D, this.auxVideoTexture);
                         
                         gl.drawArrays(gl.TRIANGLES, 0, 6);
                     }

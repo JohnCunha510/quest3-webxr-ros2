@@ -109,6 +109,7 @@
         <canvas id="xr-canvas"></canvas>
         
         <img id="camera-feed" style="width: 640px; height: auto;" />
+        <img id="camera-feed-aux" style="width: 640px; height: auto;" />
         
         <button id="enter-vr-btn" disabled>Enter VR</button>
         <button id="exit-vr-btn" disabled>Exit VR</button>
@@ -126,6 +127,9 @@
         </div>
         <div id="connection-status-video" class="status">
             <strong>Video WebSocket:</strong> <span id="ws-str-status">Disconnected</span>
+        </div>
+        <div id="connection-status-video-aux" class="status">
+            <strong>Aux Video WebSocket:</strong> <span id="ws-aux-str-status">Disconnected</span>
         </div>
         <div class="controller-info">
             <strong>Headset:</strong> <span id="headset-status">Not detected</span>
