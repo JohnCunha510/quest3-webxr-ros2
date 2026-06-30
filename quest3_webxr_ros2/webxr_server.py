@@ -201,16 +201,16 @@ class Quest3WebXRServer(Node):
             
             # Set translation
             pos = headset_data['position']
-            transform_msg.transform.translation.x = pos.get('x', 0.0)
-            transform_msg.transform.translation.y = pos.get('y', 0.0)
-            transform_msg.transform.translation.z = pos.get('z', 0.0)
+            transform_msg.transform.translation.x = float(pos.get('x', 0.0))
+            transform_msg.transform.translation.y = -float(pos.get('z', 0.0))
+            transform_msg.transform.translation.z = float(pos.get('y', 0.0))
             
             # Set rotation
             rot = headset_data['rotation']
-            transform_msg.transform.rotation.x = rot.get('x', 0.0)
-            transform_msg.transform.rotation.y = rot.get('y', 0.0)
-            transform_msg.transform.rotation.z = rot.get('z', 0.0)
-            transform_msg.transform.rotation.w = rot.get('w', 1.0)
+            transform_msg.transform.rotation.x = float(rot.get('x', 0.0))
+            transform_msg.transform.rotation.y = -float(rot.get('z', 0.0))
+            transform_msg.transform.rotation.z = float(rot.get('y', 0.0))
+            transform_msg.transform.rotation.w = float(rot.get('w', 1.0))
             
             # Publish to topic
             self.headset_transform_pub.publish(transform_msg)
@@ -238,16 +238,16 @@ class Quest3WebXRServer(Node):
             
             # Set translation
             pos = controller_data['position']
-            transform_msg.transform.translation.x = pos.get('x', 0.0)
-            transform_msg.transform.translation.y = pos.get('y', 0.0)
-            transform_msg.transform.translation.z = pos.get('z', 0.0)
+            transform_msg.transform.translation.x = float(pos.get('x', 0.0))
+            transform_msg.transform.translation.y = -float(pos.get('z', 0.0))
+            transform_msg.transform.translation.z = float(pos.get('y', 0.0))
             
             # Set rotation
             rot = controller_data['rotation']
-            transform_msg.transform.rotation.x = rot.get('x', 0.0)
-            transform_msg.transform.rotation.y = rot.get('y', 0.0)
-            transform_msg.transform.rotation.z = rot.get('z', 0.0)
-            transform_msg.transform.rotation.w = rot.get('w', 1.0)
+            transform_msg.transform.rotation.x = float(rot.get('x', 0.0))
+            transform_msg.transform.rotation.y = -float(rot.get('z', 0.0))
+            transform_msg.transform.rotation.z = float(rot.get('y', 0.0))
+            transform_msg.transform.rotation.w = float(rot.get('w', 1.0))
             
             # Publish transform to topic
             if controller == 'left':
