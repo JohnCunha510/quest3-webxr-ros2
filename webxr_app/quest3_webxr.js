@@ -645,6 +645,7 @@ class Quest3WebXRROS2 {
                 if (gripPose && viewerPose) {
                     // Calculate position relative to headset
                     const worldPos = gripPose.transform.position;
+                    const worldRot = gripPose.transform.orientation;
                     const headsetPos = viewerPose.transform.position;
                     const headsetRot = viewerPose.transform.orientation;
                     
@@ -657,14 +658,18 @@ class Quest3WebXRROS2 {
                     
                     // Apply inverse headset rotation to get headset-relative coordinates
                     const relativePos = this.rotateVectorByQuaternion(translatedPos, this.inverseQuaternion(headsetRot));
+
+                    // Calculate relative orientation (controller - headset)
+                    const headsetRotInverse = this.inverseQuaternion(headsetRot);
+                    const relativeRot = this.normalizeQuaternion(this.multiplyQuaternions(headsetRotInverse, worldRot));
                     
                     this.controllerData[hand] = {
                         position: relativePos,
                         rotation: {
-                            x: gripPose.transform.orientation.x,
-                            y: gripPose.transform.orientation.y,
-                            z: gripPose.transform.orientation.z,
-                            w: gripPose.transform.orientation.w
+                            x: relativeRot.x,
+                            y: relativeRot.y,
+                            z: relativeRot.z,
+                            w: relativeRot.w
                         },
                         buttons: buttons
                     };
@@ -823,6 +828,12 @@ class Quest3WebXRROS2 {
             z: q1.w * q2.z + q1.x * q2.y - q1.y * q2.x + q1.z * q2.w,
             w: q1.w * q2.w - q1.x * q2.x - q1.y * q2.y - q1.z * q2.z
         };
+    }
+
+    // Helper function to normalize a quaternion
+    normalizeQuaternion(q) {
+        const len = Math.sqrt(q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w);
+        return { x: q.x/len, y: q.y/len, z: q.z/len, w: q.w/len };
     }
     
     exitVR() {

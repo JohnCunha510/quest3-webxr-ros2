@@ -200,31 +200,17 @@ class Quest3WebXRServer(Node):
             transform_msg.header.frame_id = 'world'
             transform_msg.child_frame_id = 'quest3_headset'
             
-            """ # Set translation
-            pos = headset_data['position']
-            transform_msg.transform.translation.x = float(pos.get('x') or 0.0)
-            transform_msg.transform.translation.y = float(pos.get('y') or 0.0)
-            transform_msg.transform.translation.z = float(pos.get('z') or 0.0)
-            
-            # Set rotation
-            rot = headset_data['rotation']
-            transform_msg.transform.rotation.x = float(rot.get('x') or 0.0)
-            transform_msg.transform.rotation.y = float(rot.get('y') or 0.0)
-            transform_msg.transform.rotation.z = float(rot.get('z') or 0.0)
-            transform_msg.transform.rotation.w = float(rot.get('w') or 1.0) """
-
-
             # correct for ros2 coordinate frame
             # Set translation
             pos = headset_data['position']
-            transform_msg.transform.translation.x = -float(pos.get('z') or 0.0)
-            transform_msg.transform.translation.y = -float(pos.get('x') or 0.0)
+            transform_msg.transform.translation.x = float(pos.get('x') or 0.0)
+            transform_msg.transform.translation.y = -float(pos.get('z') or 0.0)
             transform_msg.transform.translation.z = float(pos.get('y') or 0.0)
             
             # Set rotation
             rot = headset_data['rotation']
-            transform_msg.transform.rotation.x = -float(rot.get('z') or 0.0)
-            transform_msg.transform.rotation.y = -float(rot.get('x') or 0.0)
+            transform_msg.transform.rotation.x = float(rot.get('x') or 0.0)
+            transform_msg.transform.rotation.y = -float(rot.get('z') or 0.0)
             transform_msg.transform.rotation.z = float(rot.get('y') or 0.0)
             transform_msg.transform.rotation.w = float(rot.get('w') or 1.0)
             
@@ -251,20 +237,6 @@ class Quest3WebXRServer(Node):
             transform_msg.header.stamp = self.get_clock().now().to_msg()
             transform_msg.header.frame_id = 'quest3_headset'  # Relative to headset
             transform_msg.child_frame_id = f'quest3_{controller}_controller'
-            
-            """ # Set translation
-            pos = controller_data['position']
-            transform_msg.transform.translation.x = -float(pos.get('z') or 0.0)
-            transform_msg.transform.translation.y = -float(pos.get('x') or 0.0)
-            transform_msg.transform.translation.z = float(pos.get('y') or 0.0)
-            
-            # Set rotation
-            rot = controller_data['rotation']
-            transform_msg.transform.rotation.x = float(rot.get('x') or 0.0)
-            transform_msg.transform.rotation.y = float(rot.get('y') or 0.0)
-            transform_msg.transform.rotation.z = float(rot.get('z') or 0.0)
-            transform_msg.transform.rotation.w = float(rot.get('w') or 1.0) """
-
 
             # correct for ros2 coordinate frame
             # Set translation
@@ -272,6 +244,15 @@ class Quest3WebXRServer(Node):
             transform_msg.transform.translation.x = float(pos.get('x') or 0.0)
             transform_msg.transform.translation.y = -float(pos.get('z') or 0.0)
             transform_msg.transform.translation.z = float(pos.get('y') or 0.0)
+
+            # Set rotation
+            rot = controller_data['rotation']
+            transform_msg.transform.rotation.x = float(rot.get('x') or 0.0)
+            transform_msg.transform.rotation.y = -float(rot.get('z') or 0.0)
+            transform_msg.transform.rotation.z = float(rot.get('y') or 0.0)
+            transform_msg.transform.rotation.w = float(rot.get('w') or 1.0)
+
+            """
             
             # Set rotation
             rot = controller_data['rotation']
@@ -293,7 +274,7 @@ class Quest3WebXRServer(Node):
             transform_msg.transform.rotation.x = q_new[0]
             transform_msg.transform.rotation.y = q_new[1]
             transform_msg.transform.rotation.z = q_new[2]
-            transform_msg.transform.rotation.w = q_new[3]
+            transform_msg.transform.rotation.w = q_new[3] """
             
             # Publish transform to topic
             if controller == 'left':
