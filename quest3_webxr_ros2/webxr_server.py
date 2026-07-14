@@ -36,6 +36,8 @@ import socketserver
 from urllib.parse import urlparse
 import os
 
+fingerTips = ["thumb", "index", "middle", "ring", "pinky"]
+
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,
@@ -91,16 +93,86 @@ class Quest3WebXRServer(Node):
             '/quest3/headset/transform', 
             10
         )
-        
         self.left_controller_transform_pub = self.create_publisher(
             TransformStamped, 
             '/quest3/left_controller/transform', 
             10
         )
-        
         self.right_controller_transform_pub = self.create_publisher(
             TransformStamped, 
             '/quest3/right_controller/transform', 
+            10
+        )
+
+        # wrist transform topic
+        self.left_wrist_transform_pub = self.create_publisher(
+            TransformStamped, 
+            '/quest3/left_wrist/transform', 
+            10
+        )
+        self.right_wrist_transform_pub = self.create_publisher(
+            TransformStamped, 
+            '/quest3/right_wrist/transform', 
+            10
+        )
+
+        # thumb transform topic
+        self.left_thumb_transform_pub = self.create_publisher(
+            TransformStamped, 
+            '/quest3/left_thumb/transform', 
+            10
+        )
+        self.right_thumb_transform_pub = self.create_publisher(
+            TransformStamped, 
+            '/quest3/right_thumb/transform', 
+            10
+        )
+
+        # index transform topic
+        self.left_index_transform_pub = self.create_publisher(
+            TransformStamped, 
+            '/quest3/left_index/transform', 
+            10
+        )
+        self.right_index_transform_pub = self.create_publisher(
+            TransformStamped, 
+            '/quest3/right_index/transform', 
+            10
+        )
+
+        # middle transform topic
+        self.left_middle_transform_pub = self.create_publisher(
+            TransformStamped, 
+            '/quest3/left_middle/transform', 
+            10
+        )
+        self.right_middle_transform_pub = self.create_publisher(
+            TransformStamped, 
+            '/quest3/right_middle/transform', 
+            10
+        )
+
+        # ring transform topic
+        self.left_ring_transform_pub = self.create_publisher(
+            TransformStamped, 
+            '/quest3/left_ring/transform', 
+            10
+        )
+        self.right_ring_transform_pub = self.create_publisher(
+            TransformStamped, 
+            '/quest3/right_ring/transform', 
+            10
+        )
+
+        # pinky transform topic
+        self.left_pinky_transform_pub = self.create_publisher(
+            TransformStamped, 
+            '/quest3/left_pinky/transform', 
+            10
+        )
+        self.right_pinky_transform_pub = self.create_publisher(
+            TransformStamped, 
+            '/quest3/right_pinky/transform', 
             10
         )
         
@@ -170,18 +242,34 @@ class Quest3WebXRServer(Node):
             for controller in ['left', 'right']:
                 if controller in data:
                     controller_data = data[controller]
-                    buttons = controller_data.get('buttons', {})
-                    
-                    # Debug: Log button data (commented out for performance)
-                    # if buttons:
-                    #     logger.debug(f"{controller} controller buttons: {buttons}")
-                    
-                    self.controller_data[controller] = {
-                        'position': controller_data.get('position', {}),
-                        'rotation': controller_data.get('rotation', {}),
-                        'buttons': buttons,
-                        'timestamp': timestamp
-                    }
+
+                    if controller_data.get('input', {}) == "gamepad":
+    
+                        buttons = controller_data.get('buttons', {})
+                        
+                        # Debug: Log button data (commented out for performance)
+                        # if buttons:
+                        #     logger.debug(f"{controller} controller buttons: {buttons}")
+
+                        self.controller_data[controller] = {
+                            'input': "gamepad",
+                            'position': controller_data.get('position', {}),
+                            'rotation': controller_data.get('rotation', {}),
+                            'buttons': buttons,
+                            'timestamp': timestamp
+                        }
+                    else :
+                        self.controller_data[controller] = {
+                            'input': "hand",
+                            'wrist': controller_data.get('wrist', {}),
+                            'thumb': controller_data.get('thumb', {}),
+                            'index': controller_data.get('index', {}),
+                            'middle': controller_data.get('middle', {}),
+                            'ring': controller_data.get('ring', {}),
+                            'pinky': controller_data.get('pinky', {}),
+                            'timestamp': timestamp
+                        }
+
                     await self.publish_controller_data(controller)
             
         except Exception as e:
@@ -229,67 +317,129 @@ class Quest3WebXRServer(Node):
         """Publish controller transform and button data"""
         try:
             controller_data = self.controller_data[controller]
-            if not controller_data['position'] or not controller_data['rotation']:
-                return
+
+            if controller_data['input'] == "gamepad":
+                if not controller_data['position'] or not controller_data['rotation']:
+                    return
+                
+                # Create TransformStamped message
+                transform_msg = TransformStamped()
+                transform_msg.header.stamp = self.get_clock().now().to_msg()
+                transform_msg.header.frame_id = 'quest3_headset'  # Relative to headset
+                transform_msg.child_frame_id = f'quest3_{controller}_controller'
+                
+                # Set translation
+                pos = controller_data['position']
+                transform_msg.transform.translation.x = float(pos.get('x', 0.0))
+                transform_msg.transform.translation.y = -float(pos.get('z', 0.0))
+                transform_msg.transform.translation.z = float(pos.get('y', 0.0))
+                
+                # Set rotation
+                rot = controller_data['rotation']
+                transform_msg.transform.rotation.x = float(rot.get('x', 0.0))
+                transform_msg.transform.rotation.y = -float(rot.get('z', 0.0))
+                transform_msg.transform.rotation.z = float(rot.get('y', 0.0))
+                transform_msg.transform.rotation.w = float(rot.get('w', 1.0))
+                
+                # Publish transform to topic
+                if controller == 'left':
+                    self.left_controller_transform_pub.publish(transform_msg)
+                else:
+                    self.right_controller_transform_pub.publish(transform_msg)
+                
+                # Publish to TF
+                self.tf_broadcaster.sendTransform(transform_msg)
+                
+                # Publish button data as Joy message
+                await self.publish_controller_buttons(controller, controller_data['buttons'])
+                
+                #logger.debug(f"Published {controller} controller transform: pos({pos.get('x', 0):.3f}, {pos.get('y', 0):.3f}, {pos.get('z', 0):.3f})")
             
-            # Create TransformStamped message
-            transform_msg = TransformStamped()
-            transform_msg.header.stamp = self.get_clock().now().to_msg()
-            transform_msg.header.frame_id = 'quest3_headset'  # Relative to headset
-            transform_msg.child_frame_id = f'quest3_{controller}_controller'
-
-            # correct for ros2 coordinate frame
-            # Set translation
-            pos = controller_data['position']
-            transform_msg.transform.translation.x = float(pos.get('x') or 0.0)
-            transform_msg.transform.translation.y = -float(pos.get('z') or 0.0)
-            transform_msg.transform.translation.z = float(pos.get('y') or 0.0)
-
-            # Set rotation
-            rot = controller_data['rotation']
-            transform_msg.transform.rotation.x = float(rot.get('x') or 0.0)
-            transform_msg.transform.rotation.y = -float(rot.get('z') or 0.0)
-            transform_msg.transform.rotation.z = float(rot.get('y') or 0.0)
-            transform_msg.transform.rotation.w = float(rot.get('w') or 1.0)
-
-            """
-            
-            # Set rotation
-            rot = controller_data['rotation']
-            q_rot = [
-                float(rot.get('x') or 0.0),
-                -float(rot.get('z') or 0.0),
-                float(rot.get('y') or 0.0),
-                float(rot.get('w') or 1.0)
-            ]
-            #q_reframe = [0.000, 0.327, 0.000, 0.945]
-            q_reframe = [-0.327, 0.000, 0.000, 0.945]
-            
-
-            r1 = R.from_quat(q_rot)
-            r2 = R.from_quat(q_reframe)
-
-            q_new = (r1 * r2).as_quat()
-
-            transform_msg.transform.rotation.x = q_new[0]
-            transform_msg.transform.rotation.y = q_new[1]
-            transform_msg.transform.rotation.z = q_new[2]
-            transform_msg.transform.rotation.w = q_new[3] """
-            
-            # Publish transform to topic
-            if controller == 'left':
-                self.left_controller_transform_pub.publish(transform_msg)
             else:
-                self.right_controller_transform_pub.publish(transform_msg)
-            
-            # Publish to TF
-            self.tf_broadcaster.sendTransform(transform_msg)
-            
-            # Publish button data as Joy message
-            await self.publish_controller_buttons(controller, controller_data['buttons'])
-            
-            logger.debug(f"Published {controller} controller transform: pos({pos.get('x', 0):.3f}, {pos.get('y', 0):.3f}, {pos.get('z', 0):.3f})")
-            
+                if not controller_data['wrist'] or not controller_data['thumb'] or not controller_data['index'] or not controller_data['middle'] or not controller_data['ring'] or not controller_data['pinky']:
+                    return
+                
+                wristCoordinates = controller_data['wrist']
+                timeStamp = self.get_clock().now().to_msg()
+                
+                # Create TransformStamped message
+                transform_msg = TransformStamped()
+                transform_msg.header.stamp = timeStamp
+                transform_msg.header.frame_id = 'quest3_headset'  # Relative to headset
+                transform_msg.child_frame_id = f'quest3_{controller}_wrist'
+                
+                # Set translation
+                pos = wristCoordinates['position']
+                transform_msg.transform.translation.x = float(pos.get('x', 0.0))
+                transform_msg.transform.translation.y = -float(pos.get('z', 0.0))
+                transform_msg.transform.translation.z = float(pos.get('y', 0.0))
+                
+                # Set rotation
+                rot = wristCoordinates['rotation']
+                transform_msg.transform.rotation.x = float(rot.get('x', 0.0))
+                transform_msg.transform.rotation.y = -float(rot.get('z', 0.0))
+                transform_msg.transform.rotation.z = float(rot.get('y', 0.0))
+                transform_msg.transform.rotation.w = float(rot.get('w', 1.0))
+                
+                # Publish transform to topic
+                if controller == 'left':
+                    self.left_wrist_transform_pub.publish(transform_msg)
+                else:
+                    self.right_wrist_transform_pub.publish(transform_msg)
+                
+                # Publish to TF
+                self.tf_broadcaster.sendTransform(transform_msg)
+                
+                for tip in fingerTips:
+
+                    tipCoordinates = controller_data[tip]
+
+                    # Create TransformStamped message
+                    transform_msg = TransformStamped()
+                    transform_msg.header.stamp = timeStamp
+                    transform_msg.header.frame_id = f'quest3_{controller}_wrist'  # Relative to wrist
+                    transform_msg.child_frame_id = f'quest3_{controller}_{tip}'
+
+                    # Set translation
+                    pos = tipCoordinates['position']
+                    transform_msg.transform.translation.x = float(pos.get('x', 0.0))
+                    transform_msg.transform.translation.y = -float(pos.get('z', 0.0))
+                    transform_msg.transform.translation.z = float(pos.get('y', 0.0))
+                    
+                    # Set rotation
+                    rot = tipCoordinates['rotation']
+                    transform_msg.transform.rotation.x = float(rot.get('x', 0.0))
+                    transform_msg.transform.rotation.y = -float(rot.get('z', 0.0))
+                    transform_msg.transform.rotation.z = float(rot.get('y', 0.0))
+                    transform_msg.transform.rotation.w = float(rot.get('w', 1.0))
+                    
+                    # Publish transform to topic
+                    if controller == 'left':
+                        if tip == 'thumb':
+                            self.left_thumb_transform_pub.publish(transform_msg)
+                        elif tip == 'index':
+                            self.left_index_transform_pub.publish(transform_msg)
+                        elif tip == 'middle':
+                            self.left_middle_transform_pub.publish(transform_msg)
+                        elif tip == 'ring':
+                            self.left_ring_transform_pub.publish(transform_msg)
+                        elif tip == 'pinky':
+                            self.left_pinky_transform_pub.publish(transform_msg)
+                    else:
+                        if tip == 'thumb':
+                            self.right_thumb_transform_pub.publish(transform_msg)
+                        elif tip == 'index':
+                            self.right_index_transform_pub.publish(transform_msg)
+                        elif tip == 'middle':
+                            self.right_middle_transform_pub.publish(transform_msg)
+                        elif tip == 'ring':
+                            self.right_ring_transform_pub.publish(transform_msg)
+                        elif tip == 'pinky':
+                            self.right_pinky_transform_pub.publish(transform_msg)
+                    
+                    # Publish to TF
+                    self.tf_broadcaster.sendTransform(transform_msg)
+                
         except Exception as e:
             logger.error(f"Error publishing {controller} controller data: {e}")
     

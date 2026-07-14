@@ -8,6 +8,7 @@ class Quest3WebXRROS2 {
         this.animationId = null;
         this.websocket = null;
         this.controllers = [];
+        this.handComands = false;
         this.controllerData = {
             headset: { position: null, rotation: null },
             left: { position: null, rotation: null, buttons: {} },
@@ -116,7 +117,7 @@ class Quest3WebXRROS2 {
             0,
             gl.RGBA,
             gl.UNSIGNED_BYTE,
-            new Uint8Array([0, 0, 255, 255])
+            new Uint8Array([0, 0, 255, 0])
         );
 
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -218,7 +219,7 @@ class Quest3WebXRROS2 {
             0,
             gl.RGBA,
             gl.UNSIGNED_BYTE,
-            new Uint8Array([255, 0, 255, 255])
+            new Uint8Array([255, 0, 255, 0])
         );
 
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -640,47 +641,253 @@ class Quest3WebXRROS2 {
                 // Always get button data, regardless of pose availability
                 const buttons = this.getControllerButtons(inputSource, hand);
                 
-                // Get controller pose in world coordinates
-                const gripPose = frame.getPose(inputSource.gripSpace, this.xrReferenceSpace);
-                if (gripPose && viewerPose) {
+                try {
+
+                    // Get wristPose
+                    const wristSpace = inputSource.hand.get('wrist');
+                    const wristPose = frame.getJointPose(wristSpace, this.xrReferenceSpace);
+                                        
+                     // Get thumb-tip
+                    const thumbSpace = inputSource.hand.get('thumb-tip');
+                    const thumbPose = frame.getJointPose(thumbSpace, this.xrReferenceSpace);
+                    
+                    // Get indexPose
+                    const indexSpace = inputSource.hand.get('index-finger-tip');
+                    const indexPose = frame.getJointPose(indexSpace, this.xrReferenceSpace);
+                    
+                    // Get middlePose
+                    const middleSpace = inputSource.hand.get('middle-finger-tip');
+                    const middlePose = frame.getJointPose(middleSpace, this.xrReferenceSpace);
+                    
+                    // Get ringPose
+                    const ringSpace = inputSource.hand.get('ring-finger-tip');
+                    const ringPose = frame.getJointPose(ringSpace, this.xrReferenceSpace);
+                    
+                    // Get pinkyPose
+                    const pinkySpace = inputSource.hand.get('pinky-finger-tip');
+                    const pinkyPose = frame.getJointPose(pinkySpace, this.xrReferenceSpace);
+                    
                     // Calculate position relative to headset
-                    const worldPos = gripPose.transform.position;
-                    const worldRot = gripPose.transform.orientation;
+                    const worldWristPos = wristPose.transform.position;
+                    const worldWristRot = wristPose.transform.orientation;
                     const headsetPos = viewerPose.transform.position;
                     const headsetRot = viewerPose.transform.orientation;
-                    
-                    // Calculate relative position (controller - headset)
-                    const translatedPos = {
-                        x: worldPos.x - headsetPos.x,
-                        y: worldPos.y - headsetPos.y,
-                        z: worldPos.z - headsetPos.z
-                    };
-                    
-                    // Apply inverse headset rotation to get headset-relative coordinates
-                    const relativePos = this.rotateVectorByQuaternion(translatedPos, this.inverseQuaternion(headsetRot));
+                    const worldThumbPos = thumbPose.transform.position;
+                    const worldThumbRot = thumbPose.transform.orientation;
+                    const worldIndexPos = indexPose.transform.position;
+                    const worldIndexRot = indexPose.transform.orientation;
+                    const worldMiddlePos = middlePose.transform.position;
+                    const worldMiddleRot = middlePose.transform.orientation;
+                    const worldRingPos = ringPose.transform.position;
+                    const worldRingRot = ringPose.transform.orientation;
+                    const worldPinkyPos = pinkyPose.transform.position;
+                    const worldPinkyRot = pinkyPose.transform.orientation;
 
-                    // Calculate relative orientation (controller - headset)
-                    const headsetRotInverse = this.inverseQuaternion(headsetRot);
-                    const relativeRot = this.normalizeQuaternion(this.multiplyQuaternions(headsetRotInverse, worldRot));
+                    // Calculate relative position (wrist - headset)
+                    let translatedPos = {
+                        x: worldWristPos.x - headsetPos.x,
+                        y: worldWristPos.y - headsetPos.y,
+                        z: worldWristPos.z - headsetPos.z
+                    };
+
+                    // Apply inverse headset rotation to get headset-relative coordinates
+                    const relativeWristPos = this.rotateVectorByQuaternion(translatedPos, this.inverseQuaternion(headsetRot));
+
+                    // Calculate relative orientation (wrist - headset)
+                    let inverseRot = this.inverseQuaternion(headsetRot);
+                    const relativeWristRot = this.normalizeQuaternion(this.multiplyQuaternions(inverseRot, worldWristRot));
+
+
+                    // Calculate relative position (thumb - wrist)
+                    translatedPos = {
+                        x: worldThumbPos.x - worldWristPos.x,
+                        y: worldThumbPos.y - worldWristPos.y,
+                        z: worldThumbPos.z - worldWristPos.z
+                    };
+
+                    // Apply inverse headset rotation to get headset-relative coordinates
+                    const relativeThumbPos = this.rotateVectorByQuaternion(translatedPos, this.inverseQuaternion(worldWristRot));
+
+                    // Calculate relative orientation (thumb - wrist)
+                    inverseRot = this.inverseQuaternion(worldWristRot);
+                    const relativeThumbRot = this.normalizeQuaternion(this.multiplyQuaternions(inverseRot, worldThumbRot));
+
+
+                    // Calculate relative position (index - wrist)
+                    translatedPos = {
+                        x: worldIndexPos.x - worldWristPos.x,
+                        y: worldIndexPos.y - worldWristPos.y,
+                        z: worldIndexPos.z - worldWristPos.z
+                    };
+
+                    // Apply inverse headset rotation to get headset-relative coordinates
+                    const relativeIndexPos = this.rotateVectorByQuaternion(translatedPos, this.inverseQuaternion(worldWristRot));
+
+                    // Calculate relative orientation (index - wrist)
+                    inverseRot = this.inverseQuaternion(worldWristRot);
+                    const relativeIndexRot = this.normalizeQuaternion(this.multiplyQuaternions(inverseRot, worldIndexRot));
+
+
+                    // Calculate relative position (middle - wrist)
+                    translatedPos = {
+                        x: worldMiddlePos.x - worldWristPos.x,
+                        y: worldMiddlePos.y - worldWristPos.y,
+                        z: worldMiddlePos.z - worldWristPos.z
+                    };
+
+                    // Apply inverse headset rotation to get headset-relative coordinates
+                    const relativeMiddlePos = this.rotateVectorByQuaternion(translatedPos, this.inverseQuaternion(worldWristRot));
+
+                    // Calculate relative orientation (middle - wrist)
+                    inverseRot = this.inverseQuaternion(worldWristRot);
+                    const relativeMiddleRot = this.normalizeQuaternion(this.multiplyQuaternions(inverseRot, worldMiddleRot));
+
+
+                    // Calculate relative position (ring - wrist)
+                    translatedPos = {
+                        x: worldRingPos.x - worldWristPos.x,
+                        y: worldRingPos.y - worldWristPos.y,
+                        z: worldRingPos.z - worldWristPos.z
+                    };
+
+                    // Apply inverse headset rotation to get headset-relative coordinates
+                    const relativeRingPos = this.rotateVectorByQuaternion(translatedPos, this.inverseQuaternion(worldWristRot));
+
+                    // Calculate relative orientation (ring - wrist)
+                    inverseRot = this.inverseQuaternion(worldWristRot);
+                    const relativeRingRot = this.normalizeQuaternion(this.multiplyQuaternions(inverseRot, worldRingRot));
+
+
+                    // Calculate relative position (ring - wrist)
+                    translatedPos = {
+                        x: worldPinkyPos.x - worldWristPos.x,
+                        y: worldPinkyPos.y - worldWristPos.y,
+                        z: worldPinkyPos.z - worldWristPos.z
+                    };
+
+                    // Apply inverse headset rotation to get headset-relative coordinates
+                    const relativePinkyPos = this.rotateVectorByQuaternion(translatedPos, this.inverseQuaternion(worldWristRot));
+
+                    // Calculate relative orientation (ring - wrist)
+                    inverseRot = this.inverseQuaternion(worldWristRot);
+                    const relativePinkyRot = this.normalizeQuaternion(this.multiplyQuaternions(inverseRot, worldPinkyRot));
+
                     
                     this.controllerData[hand] = {
-                        position: relativePos,
-                        rotation: {
-                            x: relativeRot.x,
-                            y: relativeRot.y,
-                            z: relativeRot.z,
-                            w: relativeRot.w
+                        input: "hands",
+                        wrist: {
+                            position: relativeWristPos,
+                            rotation: {
+                                x: relativeWristRot.x,
+                                y: relativeWristRot.y,
+                                z: relativeWristRot.z,
+                                w: relativeWristRot.w
+                            },
                         },
-                        buttons: buttons
+                        thumb: {
+                            position: relativeThumbPos,
+                            rotation: {
+                                x: relativeThumbRot.x,
+                                y: relativeThumbRot.y,
+                                z: relativeThumbRot.z,
+                                w: relativeThumbRot.w
+                            },
+                        },
+                        index: {
+                            position: relativeIndexPos,
+                            rotation: {
+                                x: relativeIndexRot.x,
+                                y: relativeIndexRot.y,
+                                z: relativeIndexRot.z,
+                                w: relativeIndexRot.w
+                            },
+                        },
+                        middle: {
+                            position: relativeMiddlePos,
+                            rotation: {
+                                x: relativeMiddleRot.x,
+                                y: relativeMiddleRot.y,
+                                z: relativeMiddleRot.z,
+                                w: relativeMiddleRot.w
+                            },
+                        },
+                        ring: {
+                            position: relativeRingPos,
+                            rotation: {
+                                x: relativeRingRot.x,
+                                y: relativeRingRot.y,
+                                z: relativeRingRot.z,
+                                w: relativeRingRot.w
+                            },
+                        },
+                        pinky: {
+                            position: relativePinkyPos,
+                            rotation: {
+                                x: relativePinkyRot.x,
+                                y: relativePinkyRot.y,
+                                z: relativePinkyRot.z,
+                                w: relativePinkyRot.w
+                            },
+                        },
                     };
-                } else {
-                    // If pose not available, still send button data with default position/rotation
-                    this.controllerData[hand] = {
-                        position: { x: 0, y: 0, z: 0 },
-                        rotation: { x: 0, y: 0, z: 0, w: 1 },
-                        buttons: buttons
-                    };
+
+                    this.handComands = true;
+
+                } catch (error) {
+                    //this.log(error.message);
+                    this.handComands = false;
                 }
+                
+                if (!this.handComands) {
+                                            
+                    // Get controller pose in world coordinates
+                    const gripPose = frame.getPose(inputSource.gripSpace, this.xrReferenceSpace);
+                    if (gripPose && viewerPose) {
+                        // Calculate position relative to headset
+                        const worldPos = gripPose.transform.position;
+                        const worldRot = gripPose.transform.orientation;
+                        const headsetPos = viewerPose.transform.position;
+                        const headsetRot = viewerPose.transform.orientation;
+                        
+                        // Calculate relative position (controller - headset)
+                        const translatedPos = {
+                            x: worldPos.x - headsetPos.x,
+                            y: worldPos.y - headsetPos.y,
+                            z: worldPos.z - headsetPos.z
+                        };
+                        
+                        // Apply inverse headset rotation to get headset-relative coordinates
+                        const relativePos = this.rotateVectorByQuaternion(translatedPos, this.inverseQuaternion(headsetRot));
+
+                        // Calculate relative orientation (controller - headset)
+                        const headsetRotInverse = this.inverseQuaternion(headsetRot);
+                        const relativeRot = this.normalizeQuaternion(this.multiplyQuaternions(headsetRotInverse, worldRot));
+                        
+                        this.controllerData[hand] = {
+                            input: "gamepad",
+                            position: relativePos,
+                            rotation: {
+                                x: relativeRot.x,
+                                y: relativeRot.y,
+                                z: relativeRot.z,
+                                w: relativeRot.w
+                            },
+                            buttons: buttons
+                        };
+                    } if (gripPose && viewerPose){
+                        
+                    }else {
+                        // If pose not available, still send button data with default position/rotation
+                        this.controllerData[hand] = {
+                            input: "gamepad",
+                            position: { x: 0, y: 0, z: 0 },
+                            rotation: { x: 0, y: 0, z: 0, w: 1 },
+                            buttons: buttons
+                        };
+                    }
+                }
+
+                //this.log('hand ' + this.handComands);
                 
                 // Update UI with controller data
                 this.updateControllerUI(hand);
@@ -745,16 +952,21 @@ class Quest3WebXRROS2 {
     updateControllerUI(hand) {
         const pos = this.controllerData[hand].position;
         const buttons = this.controllerData[hand].buttons;
-        
+        let statusText;
+
         if (pos) {
-            const statusText = `Rel Pos: (${pos.x.toFixed(2)}, ${pos.y.toFixed(2)}, ${pos.z.toFixed(2)})`;
-            const buttonText = Object.entries(buttons)
-                .filter(([key, value]) => value && key !== 'thumbstick_x' && key !== 'thumbstick_y')
-                .map(([key, value]) => key)
-                .join(', ');
-            
-            const fullStatus = buttonText ? `${statusText} | Buttons: ${buttonText}` : statusText;
-            document.getElementById(`${hand}-status`).textContent = fullStatus;
+            if (this.handComands) {
+                statusText = `hand Pos: (${pos.x.toFixed(2)}, ${pos.y.toFixed(2)}, ${pos.z.toFixed(2)})`;
+            } else {
+                statusText = `Rel Pos: (${pos.x.toFixed(2)}, ${pos.y.toFixed(2)}, ${pos.z.toFixed(2)})`;
+                const buttonText = Object.entries(buttons)
+                    .filter(([key, value]) => value && key !== 'thumbstick_x' && key !== 'thumbstick_y')
+                    .map(([key, value]) => key)
+                    .join(', ');
+                
+                const fullStatus = buttonText ? `${statusText} | Buttons: ${buttonText}` : statusText;
+                document.getElementById(`${hand}-status`).textContent = fullStatus;
+            }
         }
     }
     
